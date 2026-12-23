@@ -29,6 +29,8 @@
   let viewW = window.innerWidth;
   let viewH = window.innerHeight;
   let dpr = Math.min(window.devicePixelRatio || 1, 2);
+  let highRes3D = false;
+  let drawVersion = 0;
   let zoomedDims = { x: 0, y: 0, w: viewW, h: viewH };
 
   // Active click ripples
@@ -41,12 +43,28 @@
   let originsLoopActive = false;
   let originsColors = SAL.REGIONS.map((r) => r.color);
 
+  let fileAssetsPromise = null;
+
+  function ensureFileProtocolAssets() {
+    if (window.location.protocol !== "file:") return Promise.resolve();
+    if (SAL.INLINE_ASSETS) return Promise.resolve();
+    if (fileAssetsPromise) return fileAssetsPromise;
+    fileAssetsPromise = new Promise((resolve) => {
+      const s = document.createElement("script");
+      s.src = "js/file-assets.js";
+      s.onload = () => resolve();
+      s.onerror = () => resolve();
+      document.head.appendChild(s);
+    });
+    return fileAssetsPromise;
+  }
+
   function loadImageCached(src) {
     return new Promise((resolve) => {
       const img = new Image();
       img.onload = () => resolve(img);
       img.onerror = () => resolve(null);
-      img.src = src;
+      img.src = (SAL.INLINE_ASSETS && SAL.INLINE_ASSETS[src]) || src;
     });
   }
 
@@ -90,11 +108,36 @@
     resizeCanvases();
   }
 
+  function computeTargetDpr(w, h) {
+    const nativeDpr = window.devicePixelRatio || 1;
+    const isTouch = Boolean(
+      window.matchMedia &&
+        window.matchMedia("(hover: none), (pointer: coarse)").matches,
+    );
+    if (!highRes3D || isTouch) {
+      return Math.min(nativeDpr, 2);
+    }
+    // Supersample desktop 3D source layers so 4096px globe text stays razor sharp even on 1x displays
+    const desired = Math.max(2, Math.min(nativeDpr * 1.25, 2.5));
+    const maxScaleW = 3840 / Math.max(1, w);
+    const maxScaleH = 2400 / Math.max(1, h);
+    return Math.max(1, Math.min(desired, maxScaleW, maxScaleH));
+  }
+
+  function setHighResMode(enabled) {
+    const next = Boolean(enabled);
+    if (next === highRes3D) return false;
+    highRes3D = next;
+    resizeCanvases();
+    return true;
+  }
+
   function resizeCanvases() {
     viewW = window.innerWidth;
     viewH = window.innerHeight;
-    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    dpr = computeTargetDpr(viewW, viewH);
     zoomedDims = getCoverDimensions(viewW, viewH, SAL.MAP_WIDTH, SAL.MAP_HEIGHT);
+    drawVersion++;
 
     const backingW = Math.max(1, Math.round(viewW * dpr));
     const backingH = Math.max(1, Math.round(viewH * dpr));
@@ -125,6 +168,7 @@
   }
 
   async function loadCoreAssets() {
+    await ensureFileProtocolAssets();
     const tasks = [];
     if (!assetCache.landMask) {
       tasks.push(
@@ -246,9 +290,32 @@
     return null;
   }
 
+  // Spherical latitude bounds matching js/globe3d.js (85°N to 58°S)
+  const GLOBE_LAT_MAX_RAD = (85 * Math.PI) / 180;
+  const GLOBE_LAT_MIN_RAD = (-58 * Math.PI) / 180;
+  const GLOBE_LON_PER_LAT_PX =
+    (360 / SAL.MAP_WIDTH) / (143 / SAL.MAP_HEIGHT); // ~1.60 at equator
+
+  function getGlobeHorizontalScaleForY(rowCenterY) {
+    const mapH = zoomedDims.h > 0 ? zoomedDims.h : viewH;
+    const v = Math.max(0, Math.min(1, (rowCenterY - zoomedDims.y) / mapH));
+    const lat = GLOBE_LAT_MAX_RAD - v * (GLOBE_LAT_MAX_RAD - GLOBE_LAT_MIN_RAD);
+    const sphereStretch = GLOBE_LON_PER_LAT_PX * Math.cos(lat);
+    // Compensate horizontal sphere compression/stretch: ~0.625x at equator, 1x at ~51°, wider toward poles
+    return Math.min(3.5, 1 / Math.max(0.18, sphereStretch));
+  }
+
   function generateRegionTexture(region, options) {
-    const { color, isBlueMode, fontSize, fontFamily, textMode, customText, lang } =
-      options;
+    const {
+      color,
+      isBlueMode,
+      fontSize,
+      fontFamily,
+      textMode,
+      customText,
+      lang,
+      is3DMode,
+    } = options;
 
     const offCanvas = document.createElement("canvas");
     offCanvas.width = Math.max(1, Math.round(viewW * dpr));
@@ -291,13 +358,24 @@
     if (compactUnit) {
       // Tile poetic phrase or custom text continuously without spaces
       const unitWidth = Math.max(actualFontSize, tCtx.measureText(compactUnit).width);
-      const repeats = Math.ceil((viewW + unitWidth * 2) / unitWidth) + 2;
+      // Pre-build a string long enough for the narrowest equatorial scaleX (~0.625 -> 1.6x width)
+      const maxNeededW = is3DMode ? viewW * 1.75 : viewW;
+      const repeats = Math.ceil((maxNeededW + unitWidth * 2) / unitWidth) + 2;
       const fullLine = compactUnit.repeat(repeats);
 
       let rowIdx = 0;
       for (let y = 0; y < viewH; y += stepY) {
         const stagger = -((rowIdx * unitWidth * 0.37) % unitWidth);
-        tCtx.fillText(fullLine, stagger, y);
+        if (is3DMode) {
+          const sx = getGlobeHorizontalScaleForY(y + actualFontSize * 0.5);
+          tCtx.save();
+          tCtx.translate(0, y);
+          tCtx.scale(sx, 1);
+          tCtx.fillText(fullLine, stagger, 0);
+          tCtx.restore();
+        } else {
+          tCtx.fillText(fullLine, stagger, y);
+        }
         rowIdx++;
       }
     } else {
@@ -314,21 +392,35 @@
         actualFontSize * 0.22,
         tCtx.measureText(probeRun).width / probeLen,
       );
-      const charsPerLine = Math.ceil((viewW / avgCharWidth) * 1.15) + 6;
 
       for (let y = 0; y < viewH; y += stepY) {
+        const sx = is3DMode
+          ? getGlobeHorizontalScaleForY(y + actualFontSize * 0.5)
+          : 1;
+        const neededW = viewW / sx;
+        const charsPerLine = Math.ceil((neededW / avgCharWidth) * 1.15) + 6;
+
         let line = "";
         for (let x = 0; x < charsPerLine; x++) {
           line += pool[Math.floor(Math.random() * poolLen)];
         }
         let safety = 0;
-        while (tCtx.measureText(line).width < viewW && safety < 12) {
+        while (tCtx.measureText(line).width < neededW && safety < 16) {
           for (let k = 0; k < 16; k++) {
             line += pool[Math.floor(Math.random() * poolLen)];
           }
           safety++;
         }
-        tCtx.fillText(line, 0, y);
+
+        if (is3DMode) {
+          tCtx.save();
+          tCtx.translate(0, y);
+          tCtx.scale(sx, 1);
+          tCtx.fillText(line, 0, 0);
+          tCtx.restore();
+        } else {
+          tCtx.fillText(line, 0, y);
+        }
       }
     }
 
@@ -396,16 +488,22 @@
         textMode: options.textMode,
         customText: options.customText,
         lang: options.lang,
+        is3DMode: Boolean(options.is3DMode),
       });
+      if (options.yieldBetweenRegions && (i + 1) % 3 === 0) {
+        await new Promise((r) => setTimeout(r, 0));
+      }
     }
 
     textures[13] = buildCombinedRegionsTexture();
+    drawVersion++;
   }
 
   function drawLayer(index, regionState) {
     const ctx = displayCtxs[index];
     if (!ctx) return;
 
+    drawVersion++;
     ctx.clearRect(0, 0, viewW, viewH);
 
     const radius = Math.max(0, regionState.radius);
@@ -426,60 +524,68 @@
     }
     ctx.restore();
 
-    if (regionState.phase === "shown" && radius >= regionState.maxRadius) {
+    const hasWaves = Array.isArray(regionState.waves) && regionState.waves.length > 0;
+
+    if (!hasWaves && regionState.phase === "shown" && radius >= regionState.maxRadius) {
       return;
     }
-
-    const fuzziness = Math.min(84, radius * 0.45 + 18);
-    const innerRadius = Math.max(0, radius - fuzziness);
 
     const wrapW = zoomedDims.w > 0 ? zoomedDims.w : viewW;
     const mapLeft = zoomedDims.x;
     const mapRight = zoomedDims.x + wrapW;
-    const cx = regionState.clickX;
-    const cy = regionState.clickY;
 
-    const wrapsRightToLeft = cx + radius > mapRight;
-    const wrapsLeftToRight = cx - radius < mapLeft;
+    const wavesToDraw = hasWaves
+      ? regionState.waves
+      : [{ x: regionState.clickX, y: regionState.clickY, radius }];
+
+    const singleWave = wavesToDraw.length === 1 ? wavesToDraw[0] : null;
+    const singleWraps =
+      singleWave &&
+      (singleWave.x + singleWave.radius > mapRight ||
+        singleWave.x - singleWave.radius < mapLeft);
 
     ctx.globalCompositeOperation = "destination-in";
 
-    if ((wrapsRightToLeft || wrapsLeftToRight) && maskCanvas && maskCtx) {
-      // Cylindrical world-map wrap: union primary circle with its left/right periodic copies
+    if ((!singleWave || singleWraps) && maskCanvas && maskCtx) {
+      // Multi-origin union and/or cylindrical world-map horizontal wrap
       maskCtx.clearRect(0, 0, maskCanvas.width, maskCanvas.height);
       maskCtx.globalCompositeOperation = "source-over";
 
-      const centers = [cx];
-      if (wrapsRightToLeft) centers.push(cx - wrapW);
-      if (wrapsLeftToRight) centers.push(cx + wrapW);
+      for (let wIdx = 0; wIdx < wavesToDraw.length; wIdx++) {
+        const w = wavesToDraw[wIdx];
+        const r = Math.max(0, w.radius);
+        if (r <= 0) continue;
+        const fuzz = Math.min(84, r * 0.45 + 18);
+        const innerR = Math.max(0, r - fuzz);
 
-      for (let k = 0; k < centers.length; k++) {
-        const x0 = centers[k];
-        const grad = maskCtx.createRadialGradient(
-          x0,
-          cy,
-          innerRadius,
-          x0,
-          cy,
-          radius,
-        );
-        grad.addColorStop(0, "rgba(0, 0, 0, 1)");
-        grad.addColorStop(1, "rgba(0, 0, 0, 0)");
-        maskCtx.fillStyle = grad;
-        maskCtx.beginPath();
-        maskCtx.arc(x0, cy, radius, 0, Math.PI * 2);
-        maskCtx.fill();
+        const centers = [w.x];
+        if (w.x + r > mapRight) centers.push(w.x - wrapW);
+        if (w.x - r < mapLeft) centers.push(w.x + wrapW);
+
+        for (let k = 0; k < centers.length; k++) {
+          const x0 = centers[k];
+          const grad = maskCtx.createRadialGradient(x0, w.y, innerR, x0, w.y, r);
+          grad.addColorStop(0, "rgba(0, 0, 0, 1)");
+          grad.addColorStop(1, "rgba(0, 0, 0, 0)");
+          maskCtx.fillStyle = grad;
+          maskCtx.beginPath();
+          maskCtx.arc(x0, w.y, r, 0, Math.PI * 2);
+          maskCtx.fill();
+        }
       }
 
       ctx.drawImage(maskCanvas, 0, 0, viewW, viewH);
-    } else {
+    } else if (singleWave) {
+      const r = Math.max(0, singleWave.radius);
+      const fuzz = Math.min(84, r * 0.45 + 18);
+      const innerR = Math.max(0, r - fuzz);
       const gradient = ctx.createRadialGradient(
-        cx,
-        cy,
-        innerRadius,
-        cx,
-        cy,
-        radius,
+        singleWave.x,
+        singleWave.y,
+        innerR,
+        singleWave.x,
+        singleWave.y,
+        r,
       );
       gradient.addColorStop(0, "rgba(0, 0, 0, 1)");
       gradient.addColorStop(1, "rgba(0, 0, 0, 0)");
@@ -493,12 +599,16 @@
 
   function clearLayer(index) {
     const ctx = displayCtxs[index];
-    if (ctx) ctx.clearRect(0, 0, viewW, viewH);
+    if (ctx) {
+      ctx.clearRect(0, 0, viewW, viewH);
+      drawVersion++;
+    }
   }
 
   function setCanvasZIndex(index, zIndex) {
     if (displayCanvases[index]) {
       displayCanvases[index].style.zIndex = String(zIndex);
+      drawVersion++;
     }
   }
 
@@ -526,6 +636,7 @@
 
     if (!originsVisible) {
       if (originsCtx) originsCtx.clearRect(0, 0, viewW, viewH);
+      drawVersion++;
       originsLoopActive = false;
       return;
     }
@@ -543,6 +654,7 @@
     }
 
     originsCtx.clearRect(0, 0, viewW, viewH);
+    drawVersion++;
     const scale = zoomedDims.w / SAL.MAP_WIDTH;
     const t = now * 0.0022;
 
@@ -608,6 +720,7 @@
     lastRippleTime = now;
 
     rippleCtx.clearRect(0, 0, viewW, viewH);
+    drawVersion++;
 
     for (let i = ripples.length - 1; i >= 0; i--) {
       const r = ripples[i];
@@ -672,24 +785,30 @@
     oCtx.fillStyle = bgMap[options.theme] || "#ffffff";
     oCtx.fillRect(0, 0, outCanvas.width, outCanvas.height);
 
-    const layers = regionStates
-      .map((rs, idx) => ({ idx, zIndex: rs.zIndex, visible: rs.radius > 0 }))
-      .filter((item) => item.visible)
-      .sort((a, b) => a.zIndex - b.zIndex);
+    const is3D = Boolean(SAL.Globe3D && SAL.Globe3D.isActive());
+    if (is3D && SAL.Globe3D.getCanvas()) {
+      SAL.Globe3D.renderFrame();
+      oCtx.drawImage(SAL.Globe3D.getCanvas(), 0, 0, outCanvas.width, outCanvas.height);
+    } else {
+      const layers = regionStates
+        .map((rs, idx) => ({ idx, zIndex: rs.zIndex, visible: rs.radius > 0 }))
+        .filter((item) => item.visible)
+        .sort((a, b) => a.zIndex - b.zIndex);
 
-    for (const layer of layers) {
-      const srcCanvas = displayCanvases[layer.idx];
-      if (!srcCanvas) continue;
-      oCtx.save();
-      if (layer.idx === 12 && options.theme === "dark") {
-        oCtx.filter = "invert(1) opacity(0.68)";
+      for (const layer of layers) {
+        const srcCanvas = displayCanvases[layer.idx];
+        if (!srcCanvas) continue;
+        oCtx.save();
+        if (layer.idx === 12 && options.theme === "dark") {
+          oCtx.filter = "invert(1) opacity(0.68)";
+        }
+        oCtx.drawImage(srcCanvas, 0, 0);
+        oCtx.restore();
       }
-      oCtx.drawImage(srcCanvas, 0, 0);
-      oCtx.restore();
-    }
 
-    if (originsVisible && originsCanvas) {
-      oCtx.drawImage(originsCanvas, 0, 0);
+      if (originsVisible && originsCanvas) {
+        oCtx.drawImage(originsCanvas, 0, 0);
+      }
     }
 
     oCtx.save();
@@ -799,6 +918,13 @@
         typeof options.getTheme === "function" ? options.getTheme() : "dark";
       rCtx.fillStyle = bgMap[theme] || "#0c1018";
       rCtx.fillRect(0, 0, recW, recH);
+
+      const is3D = Boolean(SAL.Globe3D && SAL.Globe3D.isActive());
+      if (is3D && SAL.Globe3D.getCanvas()) {
+        SAL.Globe3D.renderFrame();
+        rCtx.drawImage(SAL.Globe3D.getCanvas(), 0, 0, recW, recH);
+        return;
+      }
 
       const states =
         typeof options.getRegionStates === "function"
@@ -968,6 +1094,7 @@
   SAL.Renderer = {
     initCanvases,
     resizeCanvases,
+    setHighResMode,
     loadCoreAssets,
     regenerateTextures,
     drawLayer,
@@ -980,6 +1107,14 @@
     recordVideo,
     stopVideoRecording,
     isRecordingVideo: () => Boolean(activeRecorder),
+    getDrawVersion: () => drawVersion,
+    getLandMaskImage: () => assetCache.landMask,
+    getCompositeSources: () => ({
+      displayCanvases,
+      originsCanvas,
+      originsVisible,
+      rippleCanvas,
+    }),
     getDimensions: () => ({ viewW, viewH, dpr, zoomedDims }),
   };
 })(window);

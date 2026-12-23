@@ -118,6 +118,29 @@ canvas {
   z-index: 500;
 }
 
+/* Interactive 3D Globe Layer (inactive by default; shown when 3D mode is active) */
+#globe-canvas {
+  display: none;
+  z-index: 550;
+  pointer-events: none;
+  touch-action: none;
+}
+
+body.mode-3d #globe-canvas {
+  display: block;
+  pointer-events: auto;
+}
+
+body.mode-3d #map-svg,
+body.mode-3d .script-layer,
+body.mode-3d #canvasBorders,
+body.mode-3d #canvasColours,
+body.mode-3d #origins-canvas,
+body.mode-3d #ripple-canvas {
+  opacity: 0;
+  pointer-events: none !important;
+}
+
 /* Clickable SVG Map Overlay */
 #map-svg {
   position: absolute;
@@ -651,6 +674,56 @@ body.kiosk-idle #script-card {
   margin-top: 20px;
 }
 
+/* 3D Globe Loading Indicator */
+#globe-loader {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 150ms ease;
+  z-index: 2800;
+}
+
+#globe-loader.visible {
+  opacity: 1;
+}
+
+.globe-loader-card {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 20px;
+  border-radius: 999px;
+  background: var(--bg-surface-strong);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-soft);
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.globe-spinner {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid var(--border-subtle);
+  border-top-color: var(--text-primary);
+  animation: globe-spin 0.75s linear infinite;
+  flex-shrink: 0;
+}
+
+@keyframes globe-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 /* Toast Notification */
 #toast {
   position: fixed;
@@ -678,7 +751,8 @@ body.kiosk-idle #script-card {
   transform: translate(-50%, 0);
 }
 
-/* Hide keyboard shortcuts on touch phones & tablets (iPhone, iPad, Android) */
+/* Hide keyboard shortcuts & top-left color preview card on touch phones & tablets (iPhone, iPad, Android) */
+body.touch-device #script-card,
 body.touch-device .kbd,
 body.touch-device .ui-btn .kbd,
 body.touch-device .region-btn .kbd,
@@ -687,6 +761,7 @@ body.touch-device .slider-group .kbd {
 }
 
 @media (hover: none), (pointer: coarse) {
+  #script-card,
   .kbd,
   .ui-btn .kbd,
   .region-btn .kbd,
@@ -713,7 +788,7 @@ body.touch-device .slider-group .kbd {
   }
 
   #menu-bar {
-    bottom: 10px;
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
     left: 8px;
     right: 8px;
   }

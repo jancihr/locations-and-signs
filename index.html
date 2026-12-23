@@ -224,10 +224,13 @@
         </button>
       </div>
 
-      <!-- Compact Menu Trigger -->
+      <!-- Compact Menu Trigger & 3D Globe Toggle -->
       <div class="dock-row compact-trigger">
         <button id="menu-toggle-btn" type="button" class="ui-btn" title="Toggle Menu (Shortcut: M)">
           <span class="btn-label">Menu</span><span class="kbd">M</span>
+        </button>
+        <button id="mode-3d-btn" type="button" class="ui-btn" title="Switch between 2D map and interactive 3D globe (Shortcut: Y)">
+          <span class="btn-label">3D</span><span class="kbd">Y</span>
         </button>
       </div>
     </nav>
@@ -338,6 +341,7 @@
 
     <canvas id="origins-canvas" style="z-index: 250"></canvas>
     <canvas id="ripple-canvas"></canvas>
+    <canvas id="globe-canvas" aria-label="Interactive 3D Globe of Writing Systems"></canvas>
 
     <!-- Bilingual Info Modal -->
     <div id="help-backdrop" role="dialog" aria-modal="true" aria-labelledby="help-title">
@@ -358,6 +362,14 @@
       </div>
     </div>
 
+    <!-- 3D Globe Loading Indicator -->
+    <div id="globe-loader" aria-live="polite" role="status">
+      <div class="globe-loader-card">
+        <span class="globe-spinner" aria-hidden="true"></span>
+        <span id="globe-loader-text">Loading 3D globe…</span>
+      </div>
+    </div>
+
     <!-- Status Toast -->
     <div id="toast" aria-live="polite" role="status"></div>
 
@@ -365,6 +377,7 @@
     <script defer src="js/config.js"></script>
     <script defer src="js/audio.js"></script>
     <script defer src="js/renderer.js"></script>
+    <script defer src="js/globe3d.js"></script>
     <script defer src="js/app.js"></script>
   </body>
 </html>

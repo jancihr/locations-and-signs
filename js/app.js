@@ -53,6 +53,7 @@
     fadeOlder: true,
     showOrigins: true,
     galleryMode: false,
+    is3DMode: false,
     isMenuVisible: false,
     isAutoPlaying: false,
     isMelodyPlaying: false,
@@ -73,6 +74,7 @@
       maxRadius: 0,
       clickX: 0,
       clickY: 0,
+      waves: [], // Simultaneous click-origin waves: [{ x, y, radius, maxRadius }]
       customDurationSec: null,
       zIndex: i < 12 ? 10 + i : i === 12 ? 32 : 31,
       opacity: 1,
@@ -96,6 +98,8 @@
   let idleTimer = null;
   let customTextTimer = null;
   let isRegenerating = false;
+  let lastGeneratedIs3D = false;
+  let isSwitching3D = false;
 
   // Cached DOM references
   const dom = {};
@@ -387,6 +391,10 @@
     dom.fadeBtn.classList.toggle("is-active", state.fadeOlder);
     dom.originsBtn.classList.toggle("is-active", state.showOrigins);
     dom.fullscreenBtn.classList.toggle("is-active", state.galleryMode);
+    if (dom.mode3dBtn) {
+      dom.mode3dBtn.classList.toggle("is-active", state.is3DMode);
+      dom.mode3dBtn.setAttribute("aria-pressed", String(state.is3DMode));
+    }
 
     // Pause button shows Resume if any region is frozen and none are actively moving
     const anyMoving = state.regions
@@ -430,6 +438,7 @@
     // Button labels
     const mapLabels = {
       menu: dom.menuToggleBtn,
+      mode3d: dom.mode3dBtn,
       info: dom.infoBtn,
       autorun: dom.autoplayBtn,
       sound: dom.soundBtn,
@@ -458,6 +467,9 @@
     dom.fontLabel.textContent = t("small");
     dom.volumeLabel.textContent = t("volume");
     dom.customTextInput.placeholder = t("customPlaceholder");
+    if (dom.globeLoaderText) {
+      dom.globeLoaderText.textContent = t("toast3dLoading");
+    }
 
     // Re-render all 8 unified upward custom dropdowns
     renderAllDropdownMenus();
@@ -478,6 +490,7 @@
     const tips = t("tooltips");
     if (tips) {
       dom.menuToggleBtn.title = tips.menu;
+      if (dom.mode3dBtn) dom.mode3dBtn.title = tips.mode3d;
       dom.infoBtn.title = tips.info;
       dom.autoplayBtn.title = tips.autorun;
       if (dom.melodyBtn) dom.melodyBtn.title = tips.melodySelect;
@@ -860,6 +873,7 @@
 
   // --- Cultural Script Hover Card ---
   function showScriptCard(regionIndex, autoHideMs = null) {
+    if (isTouchDevice()) return;
     if (regionIndex < 0 || regionIndex >= SAL.REGIONS.length) return;
     if (hoverHideTimer) {
       clearTimeout(hoverHideTimer);
@@ -909,7 +923,11 @@
   }
 
   // --- Texture Regeneration ---
-  async function regenerateTexturesAndRepaint(forceRandomizeColors = true, silent = false) {
+  async function regenerateTexturesAndRepaint(
+    forceRandomizeColors = true,
+    silent = false,
+    yieldBetweenRegions = false,
+  ) {
     if (isRegenerating) return;
     isRegenerating = true;
 
@@ -920,6 +938,7 @@
     await new Promise((r) => requestAnimationFrame(r));
 
     try {
+      const targetIs3D = state.is3DMode;
       await SAL.Renderer.regenerateTextures({
         colorMode: state.colorMode,
         theme: state.theme,
@@ -929,7 +948,10 @@
         customText: state.customText,
         lang: state.lang,
         activeColors: state.activeColors,
+        is3DMode: targetIs3D,
+        yieldBetweenRegions,
       });
+      lastGeneratedIs3D = targetIs3D;
 
       if (state.showOrigins) {
         SAL.Renderer.setOriginsVisible(true, state.activeColors);
@@ -945,6 +967,9 @@
       if (!silent) showToast(t("ready"), 1300);
     } finally {
       isRegenerating = false;
+      if (lastGeneratedIs3D !== state.is3DMode) {
+        regenerateTexturesAndRepaint(false, true);
+      }
     }
   }
 
@@ -955,6 +980,50 @@
       lastFrameTime = performance.now();
       requestAnimationFrame(tick);
     }
+  }
+
+  // Check whether the cylindrical union of active reveal waves covers the entire map
+  function wavesCoverFullMap(waves) {
+    if (!waves || waves.length === 0) return false;
+    for (let i = 0; i < waves.length; i++) {
+      if (waves[i].radius >= waves[i].maxRadius) return true;
+    }
+    if (waves.length < 2) return false;
+
+    const { viewW, viewH, zoomedDims } = SAL.Renderer.getDimensions();
+    const mapX = zoomedDims.w > 0 ? zoomedDims.x : 0;
+    const mapY = zoomedDims.h > 0 ? zoomedDims.y : 0;
+    const mapW = zoomedDims.w > 0 ? zoomedDims.w : viewW;
+    const mapH = zoomedDims.h > 0 ? zoomedDims.h : viewH;
+
+    // Precompute solid inner radius squared for each wave
+    const solidR2 = waves.map((w) => {
+      const fuzz = Math.min(84, w.radius * 0.45 + 18);
+      const solid = Math.max(0, w.radius - fuzz * 0.75);
+      return solid * solid;
+    });
+
+    const cols = 14;
+    const rows = 9;
+    for (let gy = 0; gy <= rows; gy++) {
+      const py = mapY + (gy / rows) * mapH;
+      for (let gx = 0; gx <= cols; gx++) {
+        const px = mapX + (gx / cols) * mapW;
+        let covered = false;
+        for (let i = 0; i < waves.length; i++) {
+          const w = waves[i];
+          const rawDx = Math.abs(px - w.x);
+          const dx = Math.min(rawDx, Math.abs(mapW - rawDx));
+          const dy = py - w.y;
+          if (dx * dx + dy * dy <= solidR2[i]) {
+            covered = true;
+            break;
+          }
+        }
+        if (!covered) return false;
+      }
+    }
+    return true;
   }
 
   function tick(now) {
@@ -973,13 +1042,14 @@
         state.fadeOlder &&
         i < 12 &&
         r.radius > 0 &&
-        (r.phase === "shown" || r.zIndex < 21)
+        (r.phase === "shown" || (r.phase !== "hiding" && r.zIndex < 21))
       ) {
         r.opacity = Math.max(0, r.opacity - dt / 15);
         needsRedraw = true;
         if (r.opacity <= 0) {
           r.phase = "hidden";
           r.radius = 0;
+          r.waves = [];
           r.frozen = false;
           r.opacity = 1;
           SAL.Audio.stopTone(i);
@@ -994,40 +1064,107 @@
           r.customDurationSec !== null
             ? r.customDurationSec
             : getRevealDurationSec();
-        const step = (r.maxRadius / Math.max(0.12, effectiveDuration)) * dt;
         const pan = viewW > 0 ? (r.clickX / viewW) * 1.5 - 0.75 : 0;
 
         if (r.phase === "revealing") {
-          r.radius += step;
-          if (r.radius >= r.maxRadius) {
-            r.radius = r.maxRadius;
-            r.phase = "shown";
-            SAL.Audio.stopTone(i);
-            if (state.fadeOlder && i < 12) {
+          if (r.waves && r.waves.length > 0) {
+            let maxRatio = 0;
+            let bestR = 0;
+            let bestMax = r.maxRadius || 1;
+            for (let wIdx = 0; wIdx < r.waves.length; wIdx++) {
+              const w = r.waves[wIdx];
+              const wStep = (w.maxRadius / Math.max(0.12, effectiveDuration)) * dt;
+              w.radius = Math.min(w.maxRadius, w.radius + wStep);
+              const ratio = w.maxRadius > 0 ? w.radius / w.maxRadius : 1;
+              if (ratio > maxRatio) {
+                maxRatio = ratio;
+                bestR = w.radius;
+                bestMax = w.maxRadius;
+              }
+            }
+            r.radius = bestR;
+            r.maxRadius = bestMax;
+
+            if (wavesCoverFullMap(r.waves)) {
+              r.radius = r.maxRadius;
+              r.waves = [];
+              r.phase = "shown";
+              SAL.Audio.stopTone(i);
+              if (state.fadeOlder && i < 12) {
+                anyActive = true;
+              }
+            } else {
+              SAL.Audio.updateTone(i, maxRatio, true, pan, {
+                exactPitch: state.isMelodyPlaying,
+                frequency: r.overrideFreq,
+              });
               anyActive = true;
             }
           } else {
-            const progress = r.maxRadius > 0 ? r.radius / r.maxRadius : 0;
-            SAL.Audio.updateTone(i, progress, true, pan, {
-              exactPitch: state.isMelodyPlaying,
-              frequency: r.overrideFreq,
-            });
-            anyActive = true;
+            const step = (r.maxRadius / Math.max(0.12, effectiveDuration)) * dt;
+            r.radius += step;
+            if (r.radius >= r.maxRadius) {
+              r.radius = r.maxRadius;
+              r.phase = "shown";
+              SAL.Audio.stopTone(i);
+              if (state.fadeOlder && i < 12) {
+                anyActive = true;
+              }
+            } else {
+              const progress = r.maxRadius > 0 ? r.radius / r.maxRadius : 0;
+              SAL.Audio.updateTone(i, progress, true, pan, {
+                exactPitch: state.isMelodyPlaying,
+                frequency: r.overrideFreq,
+              });
+              anyActive = true;
+            }
           }
         } else if (r.phase === "hiding") {
-          r.radius -= step;
-          if (r.radius <= 0) {
-            r.radius = 0;
-            r.phase = "hidden";
-            r.opacity = 1;
-            SAL.Audio.stopTone(i);
+          if (r.waves && r.waves.length > 0) {
+            let maxR = 0;
+            let maxRatio = 0;
+            for (let wIdx = r.waves.length - 1; wIdx >= 0; wIdx--) {
+              const w = r.waves[wIdx];
+              const wStep = (w.maxRadius / Math.max(0.12, effectiveDuration)) * dt;
+              w.radius = Math.max(0, w.radius - wStep);
+              if (w.radius <= 0) {
+                r.waves.splice(wIdx, 1);
+              } else {
+                if (w.radius > maxR) maxR = w.radius;
+                const ratio = w.maxRadius > 0 ? w.radius / w.maxRadius : 0;
+                if (ratio > maxRatio) maxRatio = ratio;
+              }
+            }
+            r.radius = maxR;
+            if (r.waves.length === 0 || r.radius <= 0) {
+              r.radius = 0;
+              r.waves = [];
+              r.phase = "hidden";
+              r.opacity = 1;
+              SAL.Audio.stopTone(i);
+            } else {
+              SAL.Audio.updateTone(i, maxRatio, false, pan, {
+                exactPitch: state.isMelodyPlaying,
+                frequency: r.overrideFreq,
+              });
+              anyActive = true;
+            }
           } else {
-            const progress = r.maxRadius > 0 ? r.radius / r.maxRadius : 0;
-            SAL.Audio.updateTone(i, progress, false, pan, {
-              exactPitch: state.isMelodyPlaying,
-              frequency: r.overrideFreq,
-            });
-            anyActive = true;
+            const step = (r.maxRadius / Math.max(0.12, effectiveDuration)) * dt;
+            r.radius -= step;
+            if (r.radius <= 0) {
+              r.radius = 0;
+              r.phase = "hidden";
+              r.opacity = 1;
+              SAL.Audio.stopTone(i);
+            } else {
+              const progress = r.maxRadius > 0 ? r.radius / r.maxRadius : 0;
+              SAL.Audio.updateTone(i, progress, false, pan, {
+                exactPitch: state.isMelodyPlaying,
+                frequency: r.overrideFreq,
+              });
+              anyActive = true;
+            }
           }
         }
         needsRedraw = true;
@@ -1084,34 +1221,75 @@
     r.overrideFreq = overrideFreq;
 
     if (fromMapClick && clientX !== null && clientY !== null) {
+      const clickMaxRadius = computeMaxRadius(clientX, clientY);
+      const prevClickX = r.clickX;
+      const prevClickY = r.clickY;
       r.clickX = clientX;
       r.clickY = clientY;
-      r.maxRadius = computeMaxRadius(r.clickX, r.clickY);
       r.frozen = false;
-      r.customDurationSec = durationSec !== null ? durationSec : null;
 
-      if (
-        (state.originMode === "predefined" || state.originMode === "center") &&
-        r.phase === "shown"
-      ) {
-        // In Home or Center origin mode, clicking a fully expanded region collapses it into the click point
-        r.radius = r.maxRadius;
+      if (r.phase === "shown") {
+        // Region is already fully revealed: quickly collapse it into the clicked point
+        r.waves = [];
+        r.maxRadius = clickMaxRadius;
+        r.radius = clickMaxRadius;
+        r.customDurationSec = durationSec !== null ? durationSec : 0.55;
         r.phase = "hiding";
         SAL.Renderer.createRipple(clientX, clientY, {
-          startRadius: Math.min(140, r.maxRadius * 0.25),
-          speed: 220,
+          startRadius: Math.min(140, clickMaxRadius * 0.25),
+          speed: 280,
           growing: false,
           color: getRegionDisplayColor(targetIndex),
         });
-      } else {
-        // Clean single map-click bloom from exact pointer coordinates
-        r.radius = 0;
+      } else if (r.phase === "revealing") {
+        // Already revealing: add another simultaneous click-origin wave until fully revealed
+        if (!r.waves || r.waves.length === 0) {
+          r.waves = [
+            {
+              x: prevClickX,
+              y: prevClickY,
+              radius: r.radius,
+              maxRadius: r.maxRadius || clickMaxRadius,
+            },
+          ];
+        }
+        if (r.waves.length >= 16) {
+          r.waves.shift();
+        }
+        r.waves.push({
+          x: clientX,
+          y: clientY,
+          radius: 0,
+          maxRadius: clickMaxRadius,
+        });
         r.opacity = 1;
+        r.customDurationSec = durationSec !== null ? durationSec : null;
+        bringRegionToFront(targetIndex);
+        SAL.Renderer.createRipple(clientX, clientY, {
+          startRadius: 6,
+          speed: Math.max(240, clickMaxRadius * 0.45),
+          growing: true,
+          color: getRegionDisplayColor(targetIndex),
+        });
+      } else {
+        // Hidden or currently hiding: start a fresh reveal wave from exact click point
+        r.maxRadius = clickMaxRadius;
+        r.radius = 0;
+        r.waves = [
+          {
+            x: clientX,
+            y: clientY,
+            radius: 0,
+            maxRadius: clickMaxRadius,
+          },
+        ];
+        r.opacity = 1;
+        r.customDurationSec = durationSec !== null ? durationSec : null;
         r.phase = "revealing";
         bringRegionToFront(targetIndex);
         SAL.Renderer.createRipple(clientX, clientY, {
           startRadius: 6,
-          speed: Math.max(240, r.maxRadius * 0.45),
+          speed: Math.max(240, clickMaxRadius * 0.45),
           growing: true,
           color: getRegionDisplayColor(targetIndex),
         });
@@ -1129,11 +1307,20 @@
         r.clickY = origin.y;
         r.maxRadius = computeMaxRadius(r.clickX, r.clickY);
         r.radius = 0;
+        r.waves = [
+          {
+            x: r.clickX,
+            y: r.clickY,
+            radius: 0,
+            maxRadius: r.maxRadius,
+          },
+        ];
         r.opacity = 1;
         r.phase = "revealing";
         r.frozen = false;
         bringRegionToFront(targetIndex);
       } else if (r.phase === "shown") {
+        r.waves = [];
         r.maxRadius = computeMaxRadius(r.clickX, r.clickY);
         r.phase = "hiding";
         r.frozen = false;
@@ -1170,6 +1357,68 @@
     document.body.classList.remove("ui-idle", "kiosk-idle");
     resetIdleTimer();
     syncToolbarStates();
+  }
+
+  function setGlobeLoaderVisible(visible, text = null) {
+    if (!dom.globeLoader) return;
+    if (text && dom.globeLoaderText) {
+      dom.globeLoaderText.textContent = text;
+    }
+    dom.globeLoader.classList.toggle("visible", Boolean(visible));
+  }
+
+  async function toggle3DMode(forceState = null) {
+    if (isSwitching3D) return;
+    const next = forceState !== null ? Boolean(forceState) : !state.is3DMode;
+    if (next === state.is3DMode) return;
+
+    if (next) {
+      if (!SAL.Globe3D) {
+        showToast(t("toast3dUnsupported"), 3200);
+        return;
+      }
+
+      isSwitching3D = true;
+      if (dom.mode3dBtn) dom.mode3dBtn.disabled = true;
+      setGlobeLoaderVisible(true, t("toast3dLoading"));
+
+      // Guarantee the loading overlay paints on screen before WebGL init & texture generation
+      await new Promise((r) =>
+        requestAnimationFrame(() => requestAnimationFrame(r)),
+      );
+
+      try {
+        // Reveal canvas before initializing WebGL so iOS Safari creates a valid backing layer
+        document.body.classList.add("mode-3d");
+        const ok = SAL.Globe3D.setActive(true);
+        if (!ok) {
+          document.body.classList.remove("mode-3d");
+          showToast(t("toast3dUnsupported"), 3200);
+          return;
+        }
+        state.is3DMode = true;
+        SAL.Renderer.setHighResMode(true);
+        syncToolbarStates();
+        await regenerateTexturesAndRepaint(false, true, true);
+        if (SAL.Globe3D.isActive()) {
+          SAL.Globe3D.renderFrame();
+        }
+        showToast(t("toast3dOn"), 2400);
+      } finally {
+        setGlobeLoaderVisible(false);
+        isSwitching3D = false;
+        if (dom.mode3dBtn) dom.mode3dBtn.disabled = false;
+      }
+    } else {
+      state.is3DMode = false;
+      document.body.classList.remove("mode-3d");
+      if (SAL.Globe3D) SAL.Globe3D.setActive(false);
+      SAL.Renderer.setHighResMode(false);
+      showToast(t("toast3dOff"), 1600);
+      regenerateTexturesAndRepaint(false, true, true);
+    }
+    syncToolbarStates();
+    resetIdleTimer();
   }
 
   function resetIdleTimer() {
@@ -1699,10 +1948,12 @@
     const parsed = parseInt(rawVal, 10);
     if (Number.isNaN(parsed)) return;
     state.speedSlider = Math.max(0, Math.min(100, parsed));
-    // Clear any fixed override on active non-melody script regions so speed takes effect immediately
+    // Clear any fixed override on active non-melody revealing regions so speed takes effect immediately
     if (!state.isMelodyPlaying) {
       for (let i = 0; i < 12; i++) {
-        state.regions[i].customDurationSec = null;
+        if (state.regions[i].phase === "revealing") {
+          state.regions[i].customDurationSec = null;
+        }
       }
     }
     dom.speedVal.textContent = getSpeedMultiplierLabel();
@@ -1722,6 +1973,10 @@
 
   // --- Window Resize (preserves colors and proportional origins) ---
   function handleResize() {
+    applyTouchDeviceClass();
+    if (isTouchDevice() && dom.scriptCard) {
+      dom.scriptCard.classList.remove("visible");
+    }
     const prevDims = SAL.Renderer.getDimensions();
     const prevW = prevDims.viewW || 1;
     const prevH = prevDims.viewH || 1;
@@ -1742,10 +1997,23 @@
       } else if (r.phase === "revealing" || r.phase === "hiding") {
         r.radius = (r.radius / oldMax) * r.maxRadius;
       }
+      if (r.waves && r.waves.length > 0) {
+        for (let wIdx = 0; wIdx < r.waves.length; wIdx++) {
+          const w = r.waves[wIdx];
+          const wOldMax = w.maxRadius || 1;
+          w.x = Math.round((w.x / prevW) * nextDims.viewW);
+          w.y = Math.round((w.y / prevH) * nextDims.viewH);
+          w.maxRadius = computeMaxRadius(w.x, w.y);
+          w.radius = (w.radius / wOldMax) * w.maxRadius;
+        }
+      }
     }
 
     // Regenerate textures at new viewport size WITHOUT wiping random colors!
     regenerateTexturesAndRepaint(false, true);
+    if (SAL.Globe3D && state.is3DMode) {
+      SAL.Globe3D.resize();
+    }
   }
 
   // --- Event Binding ---
@@ -1791,8 +2059,9 @@
       if (path) scheduleHideScriptCard();
     });
 
-    // Subtle background click ripple outside UI controls
+    // Subtle background click ripple outside UI controls (2D mode only)
     window.addEventListener("click", (e) => {
+      if (state.is3DMode) return;
       if (
         e.target.closest("#menu-bar") ||
         e.target.closest("#top-hud") ||
@@ -1814,6 +2083,9 @@
       toggleMenu();
       showToast(state.isMenuVisible ? t("toastMenuOn") : t("toastMenuOff"));
     });
+    if (dom.mode3dBtn) {
+      dom.mode3dBtn.addEventListener("click", () => toggle3DMode());
+    }
     dom.infoBtn.addEventListener("click", () => toggleHelp());
     dom.helpCloseBtn.addEventListener("click", () => toggleHelp(false));
     dom.helpBackdrop.addEventListener("click", (e) => {
@@ -1980,6 +2252,10 @@
           showToast(state.isMenuVisible ? t("toastMenuOn") : t("toastMenuOff"));
           e.preventDefault();
           break;
+        case "y":
+          toggle3DMode();
+          e.preventDefault();
+          break;
         case "i":
         case "?":
           toggleHelp();
@@ -2117,13 +2393,14 @@
       }
     });
 
-    // Touch pinch-to-zoom for font size
+    // Touch pinch-to-zoom for font size (2D mode only; 3D uses pinch for globe zoom)
     let initialPinchDist = null;
     let initialFontSize = null;
 
     window.addEventListener(
       "touchstart",
       (e) => {
+        if (state.is3DMode) return;
         if (e.touches.length === 2) {
           initialPinchDist = Math.hypot(
             e.touches[0].pageX - e.touches[1].pageX,
@@ -2163,16 +2440,19 @@
       }
     });
 
-    // Responsive window resize (debounced 320ms)
-    window.addEventListener("resize", () => {
+    // Responsive window resize & mobile orientation change (debounced 320ms)
+    const scheduleResize = () => {
       if (resizeTimer) clearTimeout(resizeTimer);
       resizeTimer = setTimeout(handleResize, 320);
-    });
+    };
+    window.addEventListener("resize", scheduleResize);
+    window.addEventListener("orientationchange", scheduleResize);
   }
 
   function cacheDom() {
     dom.mapSvg = document.getElementById("map-svg");
     dom.menuToggleBtn = document.getElementById("menu-toggle-btn");
+    dom.mode3dBtn = document.getElementById("mode-3d-btn");
     dom.controlsRow = document.getElementById("controls-container");
     dom.visualsRow = document.getElementById("visuals-container");
     dom.regionsRow = document.getElementById("regions-container");
@@ -2256,6 +2536,8 @@
     dom.helpShortcutsList = document.getElementById("help-shortcuts-list");
     dom.helpCloseBtn = document.getElementById("help-close-btn");
 
+    dom.globeLoader = document.getElementById("globe-loader");
+    dom.globeLoaderText = document.getElementById("globe-loader-text");
     dom.toast = document.getElementById("toast");
 
     // Region buttons indexed 0..13
@@ -2273,6 +2555,23 @@
     applyTheme();
     updateRegionColorsPalette(true);
     SAL.Renderer.initCanvases();
+    if (SAL.Globe3D) {
+      SAL.Globe3D.configure({
+        getTheme: () => state.theme,
+        getRegionStates: () => state.regions,
+        isAutoPlaying: () => state.isAutoPlaying,
+        onRegionClick: (idx, mapScreenX, mapScreenY) => {
+          triggerRegion(idx, {
+            fromMapClick: true,
+            clientX: mapScreenX,
+            clientY: mapScreenY,
+          });
+        },
+        onRegionHover: (idx) => showScriptCard(idx),
+        onRegionLeave: () => scheduleHideScriptCard(),
+        onUserActivity: () => resetIdleTimer(),
+      });
+    }
     if (state.showOrigins) {
       SAL.Renderer.setOriginsVisible(true, state.activeColors);
     }
