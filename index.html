@@ -60,16 +60,25 @@
           <span class="kbd">←→</span>
         </label>
 
-        <select id="melody-select" class="ui-select">
-          <option value="">Melody: Off [J]</option>
-          <option value="joy">Melody: Ode to Joy [J]</option>
-          <option value="canon">Melody: Harmonic Drift [J]</option>
-          <option value="newworld">Melody: New World Largo [J]</option>
-          <option value="prelude">Melody: Prelude in C Major [J]</option>
-          <option value="pachelbel">Melody: Canon in C [J]</option>
-          <option value="scarborough">Melody: Scarborough Fair [J]</option>
-          <option value="pentatonic">Melody: Eastern Pentatonic [J]</option>
-        </select>
+        <div id="melody-dropdown" class="melody-dropdown">
+          <button
+            id="melody-btn"
+            type="button"
+            class="ui-btn"
+            aria-haspopup="listbox"
+            aria-expanded="false"
+          >
+            <span class="btn-label">Melody: Off</span>
+            <span class="dropdown-caret" aria-hidden="true">▾</span>
+            <span class="kbd">J</span>
+          </button>
+          <div
+            id="melody-menu"
+            class="melody-menu hidden"
+            role="listbox"
+            aria-label="Melody"
+          ></div>
+        </div>
         <button id="sound-btn" type="button" class="ui-btn">
           <span class="btn-label">Sound</span><span class="kbd">S</span>
         </button>

@@ -59,6 +59,7 @@
     isMenuVisible: false,
     isAutoPlaying: false,
     isMelodyPlaying: false,
+    melodyMenuOpen: false,
     activeMelodyKey: "joy",
     helpVisible: false,
     activeColors: SAL.REGIONS.map((r) => r.color),
@@ -383,8 +384,27 @@
     dom.regionsRow.classList.toggle("hidden", !state.isMenuVisible);
 
     dom.autoplayBtn.classList.toggle("is-active", state.isAutoPlaying);
-    dom.melodySelect.value = state.isMelodyPlaying ? state.activeMelodyKey : "";
-    dom.melodySelect.classList.toggle("is-active", state.isMelodyPlaying);
+    if (dom.melodyBtn) {
+      dom.melodyBtn.classList.toggle("is-active", state.isMelodyPlaying);
+      dom.melodyBtn.setAttribute("aria-expanded", String(state.melodyMenuOpen));
+      const lbl = dom.melodyBtn.querySelector(".btn-label");
+      if (lbl) {
+        if (state.isMelodyPlaying && SAL.MELODIES[state.activeMelodyKey]) {
+          lbl.textContent = `♪ ${SAL.MELODIES[state.activeMelodyKey].name[state.lang]}`;
+        } else {
+          lbl.textContent = `${t("melodyPrefix")}: ${t("melodyOff")}`;
+        }
+      }
+    }
+    if (dom.melodyMenu) {
+      dom.melodyMenu.classList.toggle("hidden", !state.melodyMenuOpen);
+      const activeVal = state.isMelodyPlaying ? state.activeMelodyKey : "";
+      dom.melodyMenu.querySelectorAll(".melody-item").forEach((item) => {
+        const selected = item.dataset.melody === activeVal;
+        item.classList.toggle("is-selected", selected);
+        item.setAttribute("aria-selected", String(selected));
+      });
+    }
     dom.soundBtn.classList.toggle("is-active", SAL.Audio.isEnabled());
     dom.infoBtn.classList.toggle("is-active", state.helpVisible);
     dom.fadeBtn.classList.toggle("is-active", state.fadeOlder);
@@ -489,18 +509,8 @@
     dom.scaleSelect.options[1].textContent = formatOptionLabel(t("scalePentatonic"));
     dom.scaleSelect.options[2].textContent = formatOptionLabel(t("scaleMinor"));
 
-    // Melody dropdown options
-    dom.melodySelect.options[0].textContent = formatOptionLabel(
-      `${t("melodyPrefix")}: ${t("melodyOff")} [J]`,
-    );
-    SAL.MELODY_KEYS.forEach((key, idx) => {
-      const opt = dom.melodySelect.options[idx + 1];
-      if (opt && SAL.MELODIES[key]) {
-        opt.textContent = formatOptionLabel(
-          `${t("melodyPrefix")}: ${SAL.MELODIES[key].name[state.lang]} [J]`,
-        );
-      }
-    });
+    // Custom upward Melody menu items (compact titles without repeated prefix/shortcut)
+    renderMelodyMenu();
 
     // Select option labels
     dom.colorSelect.options[0].textContent = formatOptionLabel(t("colorPredefined"));
@@ -539,7 +549,7 @@
       dom.menuToggleBtn.title = tips.menu;
       dom.infoBtn.title = tips.info;
       dom.autoplayBtn.title = tips.autorun;
-      dom.melodySelect.title = tips.melodySelect;
+      if (dom.melodyBtn) dom.melodyBtn.title = tips.melodySelect;
       dom.soundBtn.title = tips.sound;
       dom.pauseBtn.title = tips.pause;
       dom.clearBtn.title = tips.clear;
@@ -582,6 +592,64 @@
     if (lastHoveredRegion !== null && dom.scriptCard.classList.contains("visible")) {
       showScriptCard(lastHoveredRegion);
     }
+    syncToolbarStates();
+  }
+
+  function renderMelodyMenu() {
+    if (!dom.melodyMenu) return;
+    dom.melodyMenu.innerHTML = "";
+    const activeVal = state.isMelodyPlaying ? state.activeMelodyKey : "";
+
+    const items = [
+      { key: "", label: t("melodyOff") },
+      ...SAL.MELODY_KEYS.map((key) => ({
+        key,
+        label: SAL.MELODIES[key].name[state.lang],
+      })),
+    ];
+
+    for (const item of items) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "melody-item";
+      btn.setAttribute("role", "option");
+      btn.dataset.melody = item.key;
+      const isSelected = item.key === activeVal;
+      if (isSelected) btn.classList.add("is-selected");
+      btn.setAttribute("aria-selected", String(isSelected));
+
+      const nameSpan = document.createElement("span");
+      nameSpan.textContent = item.label;
+      btn.appendChild(nameSpan);
+
+      if (item.key && isSelected) {
+        const noteSpan = document.createElement("span");
+        noteSpan.textContent = "♪";
+        btn.appendChild(noteSpan);
+      }
+
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        closeMelodyMenu();
+        selectMelody(item.key);
+      });
+      dom.melodyMenu.appendChild(btn);
+    }
+  }
+
+  function toggleMelodyMenu(forceState = null) {
+    state.melodyMenuOpen =
+      forceState !== null ? Boolean(forceState) : !state.melodyMenuOpen;
+    if (state.melodyMenuOpen) {
+      renderMelodyMenu();
+    }
+    syncToolbarStates();
+    resetIdleTimer();
+  }
+
+  function closeMelodyMenu() {
+    if (!state.melodyMenuOpen) return;
+    state.melodyMenuOpen = false;
     syncToolbarStates();
   }
 
@@ -922,6 +990,7 @@
   // --- Controls & Modes ---
   function toggleMenu() {
     state.isMenuVisible = !state.isMenuVisible;
+    if (!state.isMenuVisible) state.melodyMenuOpen = false;
     document.body.classList.remove("ui-idle", "kiosk-idle");
     resetIdleTimer();
     syncToolbarStates();
@@ -933,10 +1002,11 @@
       idleTimer = null;
     }
     document.body.classList.remove("ui-idle", "kiosk-idle");
-    if (!state.helpVisible) {
+    if (!state.helpVisible && !state.melodyMenuOpen) {
       idleTimer = setTimeout(() => {
         if (
           state.helpVisible ||
+          state.melodyMenuOpen ||
           document.activeElement === dom.customTextInput
         ) {
           return;
@@ -1578,9 +1648,19 @@
       toggleAutoplay(false);
       showToast(state.isAutoPlaying ? t("toastAutoOn") : t("toastAutoOff"));
     });
-    dom.melodySelect.addEventListener("change", (e) =>
-      selectMelody(e.target.value),
-    );
+    dom.melodyBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      toggleMelodyMenu();
+    });
+    document.addEventListener("click", (e) => {
+      if (
+        state.melodyMenuOpen &&
+        dom.melodyDropdown &&
+        !dom.melodyDropdown.contains(e.target)
+      ) {
+        closeMelodyMenu();
+      }
+    });
     dom.soundBtn.addEventListener("click", () => toggleSound(true));
     dom.clearBtn.addEventListener("click", () => {
       clearAllRegions();
@@ -1679,10 +1759,17 @@
 
     // Global Keyboard Shortcuts (case-insensitive)
     window.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && state.helpVisible) {
-        toggleHelp(false);
-        e.preventDefault();
-        return;
+      if (e.key === "Escape") {
+        if (state.melodyMenuOpen) {
+          closeMelodyMenu();
+          e.preventDefault();
+          return;
+        }
+        if (state.helpVisible) {
+          toggleHelp(false);
+          e.preventDefault();
+          return;
+        }
       }
       if (e.repeat) return;
 
@@ -1913,7 +2000,9 @@
 
     dom.infoBtn = document.getElementById("help-btn");
     dom.autoplayBtn = document.getElementById("autoplay-btn");
-    dom.melodySelect = document.getElementById("melody-select");
+    dom.melodyDropdown = document.getElementById("melody-dropdown");
+    dom.melodyBtn = document.getElementById("melody-btn");
+    dom.melodyMenu = document.getElementById("melody-menu");
     dom.soundBtn = document.getElementById("sound-btn");
     dom.clearBtn = document.getElementById("reset-btn");
     dom.replantBtn = document.getElementById("replant-btn");
