@@ -1262,9 +1262,7 @@
           radius: 0,
           maxRadius: clickMaxRadius,
         });
-        r.opacity = 1;
         r.customDurationSec = durationSec !== null ? durationSec : null;
-        bringRegionToFront(targetIndex);
         SAL.Renderer.createRipple(clientX, clientY, {
           startRadius: 6,
           speed: Math.max(240, clickMaxRadius * 0.45),
@@ -1273,6 +1271,7 @@
         });
       } else {
         // Hidden or currently hiding: start a fresh reveal wave from exact click point
+        const wasHidden = r.phase === "hidden";
         r.maxRadius = clickMaxRadius;
         r.radius = 0;
         r.waves = [
@@ -1286,7 +1285,9 @@
         r.opacity = 1;
         r.customDurationSec = durationSec !== null ? durationSec : null;
         r.phase = "revealing";
-        bringRegionToFront(targetIndex);
+        if (wasHidden) {
+          bringRegionToFront(targetIndex);
+        }
         SAL.Renderer.createRipple(clientX, clientY, {
           startRadius: 6,
           speed: Math.max(240, clickMaxRadius * 0.45),
