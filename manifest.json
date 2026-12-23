@@ -1,0 +1,17 @@
+{
+  "name": "Signs and Locations",
+  "short_name": "Signs & Locations",
+  "description": "Interactive typographic and spatial-audio world map of 12 global writing systems.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#0c1018",
+  "theme_color": "#0c1018",
+  "icons": [
+    {
+      "src": "img/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

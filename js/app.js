@@ -1,0 +1,1952 @@
+/* ==========================================================================
+   SIGNS AND LOCATIONS — Unified State Machine, UI Controller & Interaction
+   ========================================================================== */
+
+(function (global) {
+  const SAL = (global.SAL = global.SAL || {});
+
+  function detectInitialLang() {
+    try {
+      const saved = localStorage.getItem("sal_lang");
+      if (saved === "sk" || saved === "en" || saved === "de") return saved;
+    } catch (_) {}
+    const navLang = (navigator.language || "en").toLowerCase();
+    if (navLang.startsWith("sk") || navLang.startsWith("cs")) return "sk";
+    if (navLang.startsWith("de")) return "de";
+    return "en";
+  }
+
+  function detectInitialTheme() {
+    try {
+      const saved = localStorage.getItem("sal_theme_user");
+      if (saved === "light" || saved === "cream" || saved === "dark") return saved;
+    } catch (_) {}
+    return "dark";
+  }
+
+  const state = {
+    lang: detectInitialLang(),
+    theme: detectInitialTheme(),
+    colorMode: "predefined", // "predefined" | "random" | "blue"
+    originMode: "predefined", // "center" | "predefined" | "random"
+    textMode: "random", // "random" | "title" | "peace" | "custom"
+    customText: "",
+    fontFamily: "sans-serif",
+    fontSize: 12,
+    speedSlider: 22, // 0..100 (22 = 0.25x meditative start, 50 = 1.0x, 100 = 12x fast)
+    volume: 80, // 0..100
+    instrument: "ethereal",
+    scale: "major",
+    fadeOlder: true,
+    showOrigins: true,
+    galleryMode: false,
+    isMenuVisible: false,
+    isAutoPlaying: false,
+    isMelodyPlaying: false,
+    activeMelodyKey: "joy",
+    helpVisible: false,
+    activeColors: SAL.REGIONS.map((r) => r.color),
+    regions: [],
+  };
+
+  // Initialize unified region state array (0-11 scripts, 12 borders, 13 regions)
+  for (let i = 0; i < 14; i++) {
+    state.regions.push({
+      id: i,
+      phase: "hidden", // "hidden" | "revealing" | "shown" | "hiding"
+      frozen: false,
+      radius: 0,
+      maxRadius: 0,
+      clickX: 0,
+      clickY: 0,
+      customDurationSec: null,
+      zIndex: i < 12 ? 10 + i : i === 12 ? 32 : 31,
+      opacity: 1,
+      overrideFreq: null,
+    });
+  }
+
+  // Runtime handles
+  let animLoopRunning = false;
+  let lastFrameTime = 0;
+  let autoPlayTimer = null;
+  let initialAutoPlayTimer = null;
+  let melodyTimer = null;
+  let melodyToneTimer = null;
+  let melodyIndex = 0;
+  let toastTimer = null;
+  let resizeTimer = null;
+  let fontDebounceTimer = null;
+  let hoverHideTimer = null;
+  let lastHoveredRegion = null;
+  let idleTimer = null;
+  let customTextTimer = null;
+  let isRegenerating = false;
+
+  // Cached DOM references
+  const dom = {};
+
+  function t(key) {
+    const dict = SAL.I18N[state.lang] || SAL.I18N.en;
+    return dict[key] !== undefined ? dict[key] : SAL.I18N.en[key] || key;
+  }
+
+  // Convert speed slider (0..100) to reveal duration in seconds:
+  // 0% -> 40s (ultra slow), 50% -> 3.35s (1.0x), 100% -> 0.28s (12x fast)
+  function getRevealDurationSec() {
+    const norm = Math.max(0, Math.min(1, state.speedSlider / 100));
+    return 40 * Math.pow(0.007, norm);
+  }
+
+  function getSpeedMultiplierLabel() {
+    const baseSec = 40 * Math.pow(0.007, 0.5); // ~3.35s at 50%
+    const mult = baseSec / getRevealDurationSec();
+    if (mult < 1) return `${mult.toFixed(2)}×`;
+    if (mult < 10) return `${mult.toFixed(1)}×`;
+    return `${Math.round(mult)}×`;
+  }
+
+  // Cylindrical globe max radius: horizontal distance wraps around zoomedDims.w,
+  // so the farthest longitude is always wrapW / 2 away (+ soft-edge fuzz padding)
+  function computeMaxRadius(x, y) {
+    const { viewW, viewH, zoomedDims } = SAL.Renderer.getDimensions();
+    const wrapW = zoomedDims.w > 0 ? zoomedDims.w : viewW;
+    const maxDx = wrapW / 2;
+    const topEdge = zoomedDims.y;
+    const bottomEdge = zoomedDims.y + (zoomedDims.h || viewH);
+    const maxDy = Math.max(Math.abs(y - topEdge), Math.abs(bottomEdge - y));
+    return Math.hypot(maxDx, maxDy) + 84;
+  }
+
+  function getContrastTextColor(hex) {
+    if (!hex || hex[0] !== "#") return "#111827";
+    const clean =
+      hex.length === 4
+        ? hex[1] + hex[1] + hex[2] + hex[2] + hex[3] + hex[3]
+        : hex.slice(1, 7);
+    const r = parseInt(clean.slice(0, 2), 16) || 0;
+    const g = parseInt(clean.slice(2, 4), 16) || 0;
+    const b = parseInt(clean.slice(4, 6), 16) || 0;
+    const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+    return lum < 138 ? "#ffffff" : "#111827";
+  }
+
+  function getRegionDisplayColor(index) {
+    if (index >= 12) {
+      return SAL.OVERLAY_LAYERS[index - 12].color;
+    }
+    if (state.colorMode === "blue") {
+      return state.theme === "dark" ? "#60a5fa" : "#1b00b3";
+    }
+    return state.activeColors[index];
+  }
+
+  function getButtonOffHex() {
+    if (state.theme === "dark") return "#1c2332";
+    if (state.theme === "cream") return "#fcf9f3";
+    return "#ffffff";
+  }
+
+  function hexToRgbObj(hex) {
+    if (!hex || hex[0] !== "#") return { r: 255, g: 255, b: 255 };
+    const clean =
+      hex.length === 4
+        ? hex[1] + hex[1] + hex[2] + hex[2] + hex[3] + hex[3]
+        : hex.slice(1, 7);
+    return {
+      r: parseInt(clean.slice(0, 2), 16) || 0,
+      g: parseInt(clean.slice(2, 4), 16) || 0,
+      b: parseInt(clean.slice(4, 6), 16) || 0,
+    };
+  }
+
+  function blendHex(fgHex, bgHex, alpha) {
+    const a = Math.max(0, Math.min(1, alpha));
+    const fg = hexToRgbObj(fgHex);
+    const bg = hexToRgbObj(bgHex);
+    const mix = (c1, c2) =>
+      Math.round(c1 * a + c2 * (1 - a))
+        .toString(16)
+        .padStart(2, "0");
+    return `#${mix(fg.r, bg.r)}${mix(fg.g, bg.g)}${mix(fg.b, bg.b)}`;
+  }
+
+  function getButtonOffBg() {
+    if (state.theme === "dark") return "rgba(28, 35, 50, 0.9)";
+    if (state.theme === "cream") return "rgba(252, 249, 243, 0.92)";
+    return "rgba(255, 255, 255, 0.92)";
+  }
+
+  function getButtonOffText() {
+    return state.theme === "dark" ? "#f3f4f6" : "#111827";
+  }
+
+  function updateRegionColorsPalette(forceRandomize = true) {
+    if (state.colorMode === "predefined") {
+      for (let i = 0; i < 12; i++) {
+        state.activeColors[i] =
+          state.theme === "dark"
+            ? SAL.REGIONS[i].darkColor
+            : SAL.REGIONS[i].color;
+      }
+    } else if (state.colorMode === "random" && forceRandomize) {
+      for (let i = 0; i < 12; i++) {
+        const h = (i * 30 + Math.random() * 24) % 360;
+        const s = 0.72 + Math.random() * 0.24;
+        const l =
+          state.theme === "dark"
+            ? 0.58 + Math.random() * 0.16
+            : 0.34 + Math.random() * 0.18;
+        state.activeColors[i] = hslToHex(h, s, l);
+      }
+    } else if (state.colorMode === "blue") {
+      const ink = state.theme === "dark" ? "#60a5fa" : "#1b00b3";
+      for (let i = 0; i < 12; i++) {
+        state.activeColors[i] = ink;
+      }
+    }
+  }
+
+  function hslToHex(h, s, l) {
+    const k = (n) => (n + h / 30) % 12;
+    const a = s * Math.min(l, 1 - l);
+    const f = (n) =>
+      l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
+    const toHex = (x) =>
+      Math.round(x * 255)
+        .toString(16)
+        .padStart(2, "0");
+    return `#${toHex(f(0))}${toHex(f(8))}${toHex(f(4))}`;
+  }
+
+  function calculateDefaultOrigin(index) {
+    const { viewW, viewH, zoomedDims } = SAL.Renderer.getDimensions();
+    if (index >= 12) {
+      return { x: Math.round(viewW / 2), y: Math.round(viewH / 2) };
+    }
+    if (state.originMode === "random") {
+      return {
+        x: Math.round(zoomedDims.x + Math.random() * zoomedDims.w),
+        y: Math.round(zoomedDims.y + Math.random() * zoomedDims.h),
+      };
+    }
+    if (state.originMode === "center") {
+      return {
+        x: Math.round(zoomedDims.x + zoomedDims.w / 2),
+        y: Math.round(zoomedDims.y + zoomedDims.h / 2),
+      };
+    }
+    // "predefined" (historical home)
+    const reg = SAL.REGIONS[index];
+    const scale = zoomedDims.w / SAL.MAP_WIDTH;
+    return {
+      x: Math.round(reg.originX * scale + zoomedDims.x),
+      y: Math.round(reg.originY * scale + zoomedDims.y),
+    };
+  }
+
+  function bringRegionToFront(index) {
+    if (index >= 12) return;
+    const order = state.regions
+      .slice(0, 12)
+      .sort((a, b) => a.zIndex - b.zIndex)
+      .map((r) => r.id)
+      .filter((id) => id !== index);
+    order.push(index);
+
+    order.forEach((id, pos) => {
+      const z = 10 + pos;
+      state.regions[id].zIndex = z;
+      SAL.Renderer.setCanvasZIndex(id, z);
+    });
+  }
+
+  // --- UI Synchronization ---
+  function showToast(msg, duration = 1400) {
+    if (!dom.toast) return;
+    dom.toast.textContent = msg;
+    dom.toast.classList.add("visible");
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      dom.toast.classList.remove("visible");
+      toastTimer = null;
+    }, duration);
+  }
+
+  function updateRegionPillStyle(index) {
+    const btn = dom.regionButtons[index];
+    if (!btn) return;
+    const r = state.regions[index];
+
+    // Overlay buttons (Borders & Regions) use standard menu button styling
+    if (index >= 12) {
+      btn.style.background = "";
+      btn.style.color = "";
+      btn.style.borderColor = "";
+      btn.classList.toggle(
+        "is-active",
+        r.phase === "shown" || r.phase === "revealing",
+      );
+      return;
+    }
+
+    const baseColor = getRegionDisplayColor(index);
+    const offBg = getButtonOffBg();
+    const offHex = getButtonOffHex();
+    const opacity = r.opacity !== undefined ? r.opacity : 1;
+    const fadedFill =
+      opacity < 0.995 ? blendHex(baseColor, offHex, opacity) : baseColor;
+    const fadedBorder =
+      opacity < 0.995
+        ? blendHex(baseColor, offHex, 0.35 + opacity * 0.65)
+        : baseColor;
+
+    btn.style.borderColor = fadedBorder;
+    btn.classList.toggle("is-frozen", r.frozen);
+
+    if (r.phase === "hidden" || r.radius <= 0) {
+      btn.style.background = offBg;
+      btn.style.color = getButtonOffText();
+      btn.style.borderColor = baseColor;
+    } else if (r.phase === "shown") {
+      btn.style.background = fadedFill;
+      btn.style.color = getContrastTextColor(fadedFill);
+    } else {
+      const pct =
+        r.maxRadius > 0
+          ? Math.max(0, Math.min(100, (r.radius / r.maxRadius) * 100))
+          : 0;
+      btn.style.background = `linear-gradient(to right, ${fadedFill} ${pct.toFixed(1)}%, ${offBg} ${pct.toFixed(1)}%)`;
+      btn.style.color =
+        pct > 50 ? getContrastTextColor(fadedFill) : getButtonOffText();
+    }
+  }
+
+  function updateAllRegionPillStyles() {
+    for (let i = 0; i < 14; i++) {
+      updateRegionPillStyle(i);
+    }
+  }
+
+  function syncToolbarStates() {
+    dom.menuToggleBtn.classList.toggle("is-active", state.isMenuVisible);
+    dom.controlsRow.classList.toggle("hidden", !state.isMenuVisible);
+    if (dom.visualsRow) {
+      dom.visualsRow.classList.toggle("hidden", !state.isMenuVisible);
+    }
+    dom.regionsRow.classList.toggle("hidden", !state.isMenuVisible);
+
+    dom.autoplayBtn.classList.toggle("is-active", state.isAutoPlaying);
+    dom.melodySelect.value = state.isMelodyPlaying ? state.activeMelodyKey : "";
+    dom.melodySelect.classList.toggle("is-active", state.isMelodyPlaying);
+    dom.soundBtn.classList.toggle("is-active", SAL.Audio.isEnabled());
+    dom.infoBtn.classList.toggle("is-active", state.helpVisible);
+    dom.fadeBtn.classList.toggle("is-active", state.fadeOlder);
+    dom.originsBtn.classList.toggle("is-active", state.showOrigins);
+    dom.fullscreenBtn.classList.toggle("is-active", state.galleryMode);
+
+    // Pause button shows Resume if any region is frozen and none are actively moving
+    const anyMoving = state.regions
+      .slice(0, 12)
+      .some((r) => (r.phase === "revealing" || r.phase === "hiding") && !r.frozen);
+    const anyFrozen = state.regions.slice(0, 12).some((r) => r.frozen);
+    dom.pauseBtn.classList.toggle("is-active", anyFrozen && !anyMoving);
+    const pauseLabel = dom.pauseBtn.querySelector(".btn-label");
+    if (pauseLabel) {
+      pauseLabel.textContent = anyFrozen && !anyMoving ? t("resume") : t("pause");
+    }
+
+    dom.colorSelect.value = state.colorMode;
+    dom.originSelect.value = state.originMode;
+    dom.fontSelect.value = state.fontFamily;
+    dom.themeSelect.value = state.theme;
+    dom.textModeSelect.value = state.textMode;
+    dom.customTextInput.classList.toggle("hidden", state.textMode !== "custom");
+    dom.instrumentSelect.value = state.instrument;
+    dom.scaleSelect.value = state.scale;
+    if (document.activeElement !== dom.speedSlider) {
+      dom.speedSlider.value = String(state.speedSlider);
+    }
+    if (document.activeElement !== dom.fontSlider) {
+      dom.fontSlider.value = String(state.fontSize);
+    }
+    if (document.activeElement !== dom.volumeSlider) {
+      dom.volumeSlider.value = String(state.volume);
+    }
+    dom.fontVal.textContent = `${state.fontSize}px`;
+    dom.speedVal.textContent = getSpeedMultiplierLabel();
+    dom.volumeVal.textContent = `${state.volume}%`;
+  }
+
+  function applyTheme(persist = false) {
+    document.body.dataset.theme = state.theme;
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      const map = { light: "#ffffff", cream: "#f5efe3", dark: "#0c1018" };
+      metaTheme.setAttribute("content", map[state.theme] || "#0c1018");
+    }
+    if (persist) {
+      try {
+        localStorage.setItem("sal_theme_user", state.theme);
+      } catch (_) {}
+    }
+  }
+
+  function applyTranslations() {
+    document.title = t("appTitle").toUpperCase();
+    document.documentElement.lang = state.lang;
+
+    // Button labels
+    const mapLabels = {
+      menu: dom.menuToggleBtn,
+      info: dom.infoBtn,
+      autorun: dom.autoplayBtn,
+      sound: dom.soundBtn,
+      clear: dom.clearBtn,
+      replant: dom.replantBtn,
+      pause: dom.pauseBtn,
+      save: dom.saveBtn,
+      record: dom.recordBtn,
+      fade: dom.fadeBtn,
+      origins: dom.originsBtn,
+      fullscreen: dom.fullscreenBtn,
+    };
+    for (const [key, btn] of Object.entries(mapLabels)) {
+      if (!btn) continue;
+      const span = btn.querySelector(".btn-label");
+      if (span) span.textContent = t(key);
+    }
+
+    const langLabel = dom.langBtn.querySelector(".btn-label");
+    if (langLabel) {
+      langLabel.textContent = state.lang.toUpperCase();
+    } else {
+      dom.langBtn.textContent = state.lang.toUpperCase();
+    }
+    dom.speedLabel.textContent = t("slow");
+    dom.fontLabel.textContent = t("small");
+    dom.volumeLabel.textContent = t("volume");
+    dom.customTextInput.placeholder = t("customPlaceholder");
+
+    // Text mode, instrument & scale dropdown options
+    dom.textModeSelect.options[0].textContent = t("textRandom");
+    dom.textModeSelect.options[1].textContent = t("textTitle");
+    dom.textModeSelect.options[2].textContent = t("textPeace");
+    dom.textModeSelect.options[3].textContent = t("textCustom");
+
+    dom.instrumentSelect.options[0].textContent = t("instEthereal");
+    dom.instrumentSelect.options[1].textContent = t("instKalimba");
+    dom.instrumentSelect.options[2].textContent = t("instHarp");
+    dom.instrumentSelect.options[3].textContent = t("instPad");
+
+    dom.scaleSelect.options[0].textContent = t("scaleMajor");
+    dom.scaleSelect.options[1].textContent = t("scalePentatonic");
+    dom.scaleSelect.options[2].textContent = t("scaleMinor");
+
+    // Melody dropdown options
+    dom.melodySelect.options[0].textContent = `${t("melodyPrefix")}: ${t("melodyOff")} [J]`;
+    SAL.MELODY_KEYS.forEach((key, idx) => {
+      const opt = dom.melodySelect.options[idx + 1];
+      if (opt && SAL.MELODIES[key]) {
+        opt.textContent = `${t("melodyPrefix")}: ${SAL.MELODIES[key].name[state.lang]} [J]`;
+      }
+    });
+
+    // Select option labels
+    dom.colorSelect.options[0].textContent = t("colorPredefined");
+    dom.colorSelect.options[1].textContent = t("colorRandom");
+    dom.colorSelect.options[2].textContent = t("colorBlue");
+
+    dom.originSelect.options[0].textContent = t("originCenter");
+    dom.originSelect.options[1].textContent = t("originPredefined");
+    dom.originSelect.options[2].textContent = t("originRandom");
+
+    dom.fontSelect.options[0].textContent = t("fontSans");
+    dom.fontSelect.options[1].textContent = t("fontSerif");
+    dom.fontSelect.options[2].textContent = t("fontMono");
+    dom.fontSelect.options[3].textContent = t("fontCursive");
+    dom.fontSelect.options[4].textContent = t("fontFantasy");
+
+    dom.themeSelect.options[0].textContent = t("themeLight");
+    dom.themeSelect.options[1].textContent = t("themeCream");
+    dom.themeSelect.options[2].textContent = t("themeDark");
+
+    // Overlay buttons
+    dom.regionButtons[12].querySelector(".btn-label").textContent = t("borders");
+    dom.regionButtons[13].querySelector(".btn-label").textContent = t("regions");
+
+    // Script pills
+    for (let i = 0; i < SAL.REGIONS.length; i++) {
+      const btn = dom.regionButtons[i];
+      if (!btn) continue;
+      const lbl = btn.querySelector(".btn-label");
+      if (lbl) lbl.textContent = SAL.REGIONS[i].name[state.lang];
+    }
+
+    // Full descriptive tooltips (replacing shortcut-only hints)
+    const tips = t("tooltips");
+    if (tips) {
+      dom.menuToggleBtn.title = tips.menu;
+      dom.infoBtn.title = tips.info;
+      dom.autoplayBtn.title = tips.autorun;
+      dom.melodySelect.title = tips.melodySelect;
+      dom.soundBtn.title = tips.sound;
+      dom.pauseBtn.title = tips.pause;
+      dom.clearBtn.title = tips.clear;
+      dom.replantBtn.title = tips.replant;
+      dom.saveBtn.title = tips.save;
+      dom.recordBtn.title = tips.record;
+      dom.fadeBtn.title = tips.fade;
+      dom.originsBtn.title = tips.origins;
+      dom.fullscreenBtn.title = tips.fullscreen;
+      dom.langBtn.title = tips.lang;
+
+      dom.textModeSelect.title = tips.textModeSelect;
+      dom.customTextInput.title = tips.customTextInput;
+      dom.instrumentSelect.title = tips.instrumentSelect;
+      dom.scaleSelect.title = tips.scaleSelect;
+      dom.colorSelect.title = tips.colorSelect;
+      dom.originSelect.title = tips.originSelect;
+      dom.fontSelect.title = tips.fontSelect;
+      dom.themeSelect.title = tips.themeSelect;
+
+      if (dom.volumeGroup) dom.volumeGroup.title = tips.volumeSlider;
+      dom.volumeSlider.title = tips.volumeSlider;
+      if (dom.speedGroup) dom.speedGroup.title = tips.speedSlider;
+      dom.speedSlider.title = tips.speedSlider;
+      if (dom.fontGroup) dom.fontGroup.title = tips.fontSlider;
+      dom.fontSlider.title = tips.fontSlider;
+
+      dom.regionButtons[12].title = tips.borders;
+      dom.regionButtons[13].title = tips.regions;
+      for (let i = 0; i < SAL.REGIONS.length; i++) {
+        const btn = dom.regionButtons[i];
+        if (btn) {
+          btn.title = `${tips.regionPill}${SAL.REGIONS[i].name[state.lang]}.`;
+        }
+      }
+    }
+
+    // Help modal content
+    renderHelpModalContent();
+    if (lastHoveredRegion !== null && dom.scriptCard.classList.contains("visible")) {
+      showScriptCard(lastHoveredRegion);
+    }
+    syncToolbarStates();
+  }
+
+  function renderHelpModalContent() {
+    dom.helpTitle.textContent = t("helpTitle");
+    dom.helpSubtitle.textContent = t("helpSubtitle");
+    dom.helpIntro.textContent = t("helpIntro");
+    dom.helpControlsHeading.textContent = t("helpControlsHeading");
+    dom.helpShortcutsHeading.textContent = t("helpShortcutsHeading");
+    dom.helpCloseBtn.textContent = t("close");
+
+    dom.helpControlsList.innerHTML = "";
+    for (const [label, desc] of t("helpControls")) {
+      const li = document.createElement("li");
+      const strong = document.createElement("strong");
+      strong.textContent = `${label}: `;
+      li.appendChild(strong);
+      li.appendChild(document.createTextNode(desc));
+      dom.helpControlsList.appendChild(li);
+    }
+
+    dom.helpShortcutsList.innerHTML = "";
+    for (const [kbd, desc] of t("helpShortcuts")) {
+      const li = document.createElement("li");
+      const code = document.createElement("code");
+      code.textContent = kbd;
+      li.appendChild(code);
+      li.appendChild(document.createTextNode(desc));
+      dom.helpShortcutsList.appendChild(li);
+    }
+  }
+
+  // --- Cultural Script Hover Card ---
+  function showScriptCard(regionIndex, autoHideMs = null) {
+    if (regionIndex < 0 || regionIndex >= SAL.REGIONS.length) return;
+    if (hoverHideTimer) {
+      clearTimeout(hoverHideTimer);
+      hoverHideTimer = null;
+    }
+    lastHoveredRegion = regionIndex;
+    const reg = SAL.REGIONS[regionIndex];
+    const color = getRegionDisplayColor(regionIndex);
+    const sampleText =
+      typeof reg.sample === "string"
+        ? reg.sample
+        : reg.sample[state.lang] || reg.sample.en;
+
+    dom.cardSwatch.style.backgroundColor = color;
+    dom.cardTitle.textContent = reg.name[state.lang];
+    dom.cardType.textContent = reg.scriptType[state.lang];
+    if (dom.cardNote) {
+      const note = SAL.Audio.getNoteName(regionIndex);
+      dom.cardNote.textContent = note ? `♪ ${note}` : "";
+    }
+    dom.cardSample.textContent = sampleText;
+    dom.cardSample.style.color = color;
+    dom.cardColorName.textContent = `${reg.colorName[state.lang]} — `;
+    dom.cardStory.textContent = reg.story[state.lang];
+    dom.scriptCard.classList.add("visible");
+
+    if (typeof autoHideMs === "number" && autoHideMs > 0) {
+      scheduleHideScriptCard(autoHideMs);
+    }
+  }
+
+  function scheduleHideScriptCard(delayMs = 150) {
+    if (hoverHideTimer) clearTimeout(hoverHideTimer);
+    hoverHideTimer = setTimeout(() => {
+      dom.scriptCard.classList.remove("visible");
+      hoverHideTimer = null;
+    }, delayMs);
+  }
+
+  // --- Texture Regeneration ---
+  async function regenerateTexturesAndRepaint(forceRandomizeColors = true, silent = false) {
+    if (isRegenerating) return;
+    isRegenerating = true;
+
+    if (!silent) showToast(t("planting"), 15000);
+    updateRegionColorsPalette(forceRandomizeColors);
+
+    // Yield one frame so toast paints before canvas generation
+    await new Promise((r) => requestAnimationFrame(r));
+
+    try {
+      await SAL.Renderer.regenerateTextures({
+        colorMode: state.colorMode,
+        theme: state.theme,
+        fontSize: state.fontSize,
+        fontFamily: state.fontFamily,
+        textMode: state.textMode,
+        customText: state.customText,
+        lang: state.lang,
+        activeColors: state.activeColors,
+      });
+
+      if (state.showOrigins) {
+        SAL.Renderer.setOriginsVisible(true, state.activeColors);
+      }
+
+      for (let i = 0; i < 14; i++) {
+        SAL.Renderer.drawLayer(i, state.regions[i]);
+      }
+      updateAllRegionPillStyles();
+      if (!silent) showToast(t("ready"), 1300);
+    } finally {
+      isRegenerating = false;
+    }
+  }
+
+  // --- Animation Loop (60 FPS Delta-Time) ---
+  function ensureAnimationLoop() {
+    if (!animLoopRunning) {
+      animLoopRunning = true;
+      lastFrameTime = performance.now();
+      requestAnimationFrame(tick);
+    }
+  }
+
+  function tick(now) {
+    const dt = Math.min(0.05, Math.max(0.001, (now - lastFrameTime) / 1000));
+    lastFrameTime = now;
+
+    const { viewW } = SAL.Renderer.getDimensions();
+    let anyActive = false;
+
+    for (let i = 0; i < 14; i++) {
+      const r = state.regions[i];
+      let needsRedraw = false;
+
+      // Gradual 15-second fading to full disappearance (opacity 1 -> 0)
+      if (
+        state.fadeOlder &&
+        i < 12 &&
+        r.radius > 0 &&
+        (r.phase === "shown" || r.zIndex < 21)
+      ) {
+        r.opacity = Math.max(0, r.opacity - dt / 15);
+        needsRedraw = true;
+        if (r.opacity <= 0) {
+          r.phase = "hidden";
+          r.radius = 0;
+          r.frozen = false;
+          r.opacity = 1;
+          SAL.Audio.stopTone(i);
+        } else {
+          anyActive = true;
+        }
+        updateRegionPillStyle(i);
+      }
+
+      if ((r.phase === "revealing" || r.phase === "hiding") && !r.frozen) {
+        const effectiveDuration =
+          r.customDurationSec !== null
+            ? r.customDurationSec
+            : getRevealDurationSec();
+        const step = (r.maxRadius / Math.max(0.12, effectiveDuration)) * dt;
+        const pan = viewW > 0 ? (r.clickX / viewW) * 1.5 - 0.75 : 0;
+
+        if (r.phase === "revealing") {
+          r.radius += step;
+          if (r.radius >= r.maxRadius) {
+            r.radius = r.maxRadius;
+            r.phase = "shown";
+            SAL.Audio.stopTone(i);
+            if (state.fadeOlder && i < 12) {
+              anyActive = true;
+            }
+          } else {
+            const progress = r.maxRadius > 0 ? r.radius / r.maxRadius : 0;
+            SAL.Audio.updateTone(i, progress, true, pan, {
+              exactPitch: state.isMelodyPlaying,
+              frequency: r.overrideFreq,
+            });
+            anyActive = true;
+          }
+        } else if (r.phase === "hiding") {
+          r.radius -= step;
+          if (r.radius <= 0) {
+            r.radius = 0;
+            r.phase = "hidden";
+            r.opacity = 1;
+            SAL.Audio.stopTone(i);
+          } else {
+            const progress = r.maxRadius > 0 ? r.radius / r.maxRadius : 0;
+            SAL.Audio.updateTone(i, progress, false, pan, {
+              exactPitch: state.isMelodyPlaying,
+              frequency: r.overrideFreq,
+            });
+            anyActive = true;
+          }
+        }
+        needsRedraw = true;
+        updateRegionPillStyle(i);
+      }
+
+      if (needsRedraw) {
+        SAL.Renderer.drawLayer(i, r);
+      }
+    }
+
+    if (anyActive) {
+      requestAnimationFrame(tick);
+    } else {
+      animLoopRunning = false;
+      syncToolbarStates();
+    }
+  }
+
+  // --- Core Region Trigger Logic ---
+  function pickRandomRegionForMapClick() {
+    const hidden = state.regions.slice(0, 12).filter((r) => r.phase === "hidden");
+    if (hidden.length > 0) {
+      return hidden[Math.floor(Math.random() * hidden.length)].id;
+    }
+    const frozen = state.regions
+      .slice(0, 12)
+      .filter((r) => r.frozen && r.phase !== "hiding");
+    if (frozen.length > 0) {
+      return frozen[Math.floor(Math.random() * frozen.length)].id;
+    }
+    return Math.floor(Math.random() * 12);
+  }
+
+  function triggerRegion(index, options = {}) {
+    const {
+      fromMapClick = false,
+      clientX = null,
+      clientY = null,
+      durationSec = null,
+      reverseOnToggle = false,
+      overrideFreq = null,
+    } = options;
+
+    // If user clicks map in "Anywhere" origin mode, pick a fresh random script at click point
+    let targetIndex = index;
+    if (fromMapClick && targetIndex < 12 && state.originMode === "random") {
+      targetIndex = pickRandomRegionForMapClick();
+    }
+
+    const r = state.regions[targetIndex];
+    if (!r) return;
+
+    r.overrideFreq = overrideFreq;
+
+    if (fromMapClick && clientX !== null && clientY !== null) {
+      r.clickX = clientX;
+      r.clickY = clientY;
+      r.maxRadius = computeMaxRadius(r.clickX, r.clickY);
+      r.frozen = false;
+      r.customDurationSec = durationSec !== null ? durationSec : null;
+
+      if (
+        (state.originMode === "predefined" || state.originMode === "center") &&
+        r.phase === "shown"
+      ) {
+        // In Home or Center origin mode, clicking a fully expanded region collapses it into the click point
+        r.radius = r.maxRadius;
+        r.phase = "hiding";
+        SAL.Renderer.createRipple(clientX, clientY, {
+          startRadius: Math.min(140, r.maxRadius * 0.25),
+          speed: 220,
+          growing: false,
+          color: getRegionDisplayColor(targetIndex),
+        });
+      } else {
+        // Clean single map-click bloom from exact pointer coordinates
+        r.radius = 0;
+        r.opacity = 1;
+        r.phase = "revealing";
+        bringRegionToFront(targetIndex);
+        SAL.Renderer.createRipple(clientX, clientY, {
+          startRadius: 6,
+          speed: Math.max(240, r.maxRadius * 0.45),
+          growing: true,
+          color: getRegionDisplayColor(targetIndex),
+        });
+      }
+      showScriptCard(targetIndex);
+    } else {
+      // Triggered from menu button, keyboard shortcut, autorun, or melody
+      const isOverlay = targetIndex >= 12;
+      r.customDurationSec =
+        durationSec !== null ? durationSec : isOverlay ? 0.55 : null;
+
+      if (r.phase === "hidden") {
+        const origin = calculateDefaultOrigin(targetIndex);
+        r.clickX = origin.x;
+        r.clickY = origin.y;
+        r.maxRadius = computeMaxRadius(r.clickX, r.clickY);
+        r.radius = 0;
+        r.opacity = 1;
+        r.phase = "revealing";
+        r.frozen = false;
+        bringRegionToFront(targetIndex);
+      } else if (r.phase === "shown") {
+        r.maxRadius = computeMaxRadius(r.clickX, r.clickY);
+        r.phase = "hiding";
+        r.frozen = false;
+      } else if (r.phase === "revealing") {
+        if (r.frozen) {
+          r.frozen = false;
+        } else if (reverseOnToggle) {
+          r.phase = "hiding";
+        } else {
+          r.frozen = true;
+          SAL.Audio.stopTone(targetIndex);
+        }
+      } else if (r.phase === "hiding") {
+        if (r.frozen) {
+          r.frozen = false;
+        } else if (reverseOnToggle) {
+          r.phase = "revealing";
+        } else {
+          r.frozen = true;
+          SAL.Audio.stopTone(targetIndex);
+        }
+      }
+    }
+
+    updateRegionPillStyle(targetIndex);
+    syncToolbarStates();
+    ensureAnimationLoop();
+  }
+
+  // --- Controls & Modes ---
+  function toggleMenu() {
+    state.isMenuVisible = !state.isMenuVisible;
+    document.body.classList.remove("ui-idle", "kiosk-idle");
+    resetIdleTimer();
+    syncToolbarStates();
+  }
+
+  function resetIdleTimer() {
+    if (idleTimer) {
+      clearTimeout(idleTimer);
+      idleTimer = null;
+    }
+    document.body.classList.remove("ui-idle", "kiosk-idle");
+    if (!state.helpVisible) {
+      idleTimer = setTimeout(() => {
+        if (
+          state.helpVisible ||
+          document.activeElement === dom.customTextInput
+        ) {
+          return;
+        }
+        document.body.classList.add("ui-idle");
+        if (dom.scriptCard) {
+          dom.scriptCard.classList.remove("visible");
+        }
+        if (state.galleryMode) {
+          document.body.classList.add("kiosk-idle");
+        }
+      }, 5000);
+    }
+  }
+
+  function toggleFullscreen() {
+    const isFs = Boolean(document.fullscreenElement);
+    if (!state.galleryMode) {
+      state.galleryMode = true;
+      state.isMenuVisible = false;
+      if (!isFs && document.documentElement.requestFullscreen) {
+        document.documentElement.requestFullscreen().catch(() => {});
+      }
+      showToast(t("toastGalleryOn"), 2000);
+    } else {
+      state.galleryMode = false;
+      document.body.classList.remove("kiosk-idle");
+      if (isFs && document.exitFullscreen) {
+        document.exitFullscreen().catch(() => {});
+      }
+      showToast(t("toastGalleryOff"));
+    }
+    syncToolbarStates();
+    resetIdleTimer();
+  }
+
+  function toggleFadeOlder() {
+    state.fadeOlder = !state.fadeOlder;
+    if (!state.fadeOlder) {
+      for (let i = 0; i < 12; i++) {
+        state.regions[i].opacity = 1;
+        SAL.Renderer.drawLayer(i, state.regions[i]);
+        updateRegionPillStyle(i);
+      }
+    } else {
+      ensureAnimationLoop();
+    }
+    syncToolbarStates();
+    showToast(state.fadeOlder ? t("toastFadeOn") : t("toastFadeOff"));
+  }
+
+  function toggleOrigins() {
+    state.showOrigins = !state.showOrigins;
+    SAL.Renderer.setOriginsVisible(state.showOrigins, state.activeColors);
+    syncToolbarStates();
+    showToast(state.showOrigins ? t("toastOriginsOn") : t("toastOriginsOff"));
+  }
+
+  function setTextMode(mode) {
+    state.textMode = mode;
+    syncToolbarStates();
+    if (mode === "custom") {
+      dom.customTextInput.focus();
+      if (state.customText.trim()) {
+        regenerateTexturesAndRepaint(false, false);
+      }
+      return;
+    }
+    regenerateTexturesAndRepaint(false, false);
+  }
+
+  function cycleTextMode() {
+    const modes = ["random", "title", "peace", "custom"];
+    const next = modes[(modes.indexOf(state.textMode) + 1) % modes.length];
+    setTextMode(next);
+  }
+
+  function setInstrument(inst) {
+    state.instrument = inst;
+    SAL.Audio.setInstrument(inst);
+    syncToolbarStates();
+    const labelMap = {
+      ethereal: t("instEthereal"),
+      kalimba: t("instKalimba"),
+      harp: t("instHarp"),
+      pad: t("instPad"),
+    };
+    showToast((labelMap[inst] || inst).replace(/\s*\[.\]$/, ""));
+  }
+
+  function cycleInstrument() {
+    const next =
+      SAL.INSTRUMENTS[
+        (SAL.INSTRUMENTS.indexOf(state.instrument) + 1) % SAL.INSTRUMENTS.length
+      ];
+    setInstrument(next);
+  }
+
+  function setScale(scaleKey) {
+    state.scale = scaleKey;
+    SAL.Audio.setScale(scaleKey);
+    syncToolbarStates();
+    if (lastHoveredRegion !== null && dom.scriptCard.classList.contains("visible")) {
+      showScriptCard(lastHoveredRegion);
+    }
+    const labelMap = {
+      major: t("scaleMajor"),
+      pentatonic: t("scalePentatonic"),
+      minor: t("scaleMinor"),
+    };
+    showToast((labelMap[scaleKey] || scaleKey).replace(/\s*\[.\]$/, ""));
+  }
+
+  function cycleScale() {
+    const next =
+      SAL.SCALE_KEYS[
+        (SAL.SCALE_KEYS.indexOf(state.scale) + 1) % SAL.SCALE_KEYS.length
+      ];
+    setScale(next);
+  }
+
+  function updateVolumeFromSlider(rawVal) {
+    const parsed = parseInt(rawVal, 10);
+    if (Number.isNaN(parsed)) return;
+    state.volume = Math.max(0, Math.min(100, parsed));
+    SAL.Audio.setVolume(state.volume / 100);
+    dom.volumeVal.textContent = `${state.volume}%`;
+  }
+
+  function toggleSound(fromUserGesture = true) {
+    const next = !SAL.Audio.isEnabled();
+    SAL.Audio.setEnabled(next, fromUserGesture);
+    syncToolbarStates();
+    if (fromUserGesture) {
+      if (next && !SAL.Audio.isRunning()) {
+        showToast(t("toastSoundWaiting"), 1600);
+      } else {
+        showToast(next ? t("toastSoundOn") : t("toastSoundOff"));
+      }
+    }
+  }
+
+  function toggleAutoplay(stopFromMelody = false) {
+    if (state.isMelodyPlaying && !stopFromMelody) {
+      stopMelody();
+    }
+    if (initialAutoPlayTimer) {
+      clearTimeout(initialAutoPlayTimer);
+      initialAutoPlayTimer = null;
+    }
+    if (autoPlayTimer) {
+      clearTimeout(autoPlayTimer);
+      autoPlayTimer = null;
+    }
+    state.isAutoPlaying = !state.isAutoPlaying;
+
+    if (!state.isAutoPlaying) {
+      // Gently freeze active moving animations when stopping autorun
+      for (let i = 0; i < 12; i++) {
+        const r = state.regions[i];
+        if ((r.phase === "revealing" || r.phase === "hiding") && !r.frozen) {
+          r.frozen = true;
+          SAL.Audio.stopTone(i);
+          updateRegionPillStyle(i);
+        }
+      }
+    } else {
+      scheduleAutoPlayStep();
+    }
+    syncToolbarStates();
+  }
+
+  function scheduleAutoPlayStep() {
+    if (!state.isAutoPlaying) return;
+
+    const count = Math.floor(Math.pow(Math.random(), 0.55) * 4) + 1;
+    const picked = [];
+    for (let k = 0; k < count; k++) {
+      let totalWeight = 0;
+      const weights = [];
+      for (let i = 0; i < 12; i++) {
+        if (picked.includes(i)) {
+          weights[i] = 0;
+        } else {
+          weights[i] = state.regions[i].phase === "hidden" ? 3 : 7;
+        }
+        totalWeight += weights[i];
+      }
+      if (totalWeight <= 0) break;
+      let roll = Math.random() * totalWeight;
+      for (let i = 0; i < 12; i++) {
+        roll -= weights[i];
+        if (roll < 0) {
+          picked.push(i);
+          break;
+        }
+      }
+    }
+
+    picked.forEach((idx) => {
+      triggerRegion(idx, { fromMapClick: false, reverseOnToggle: false });
+    });
+
+    const baseInterval = Math.max(
+      450,
+      Math.min(5500, getRevealDurationSec() * 480),
+    );
+    autoPlayTimer = setTimeout(
+      scheduleAutoPlayStep,
+      Math.floor(Math.random() * baseInterval) + Math.round(baseInterval * 0.45),
+    );
+  }
+
+  function selectMelody(melodyKey) {
+    if (!melodyKey) {
+      if (state.isMelodyPlaying) {
+        stopMelody();
+        showToast(t("toastMelodyOff"));
+      }
+      return;
+    }
+    startMelody(melodyKey);
+  }
+
+  function cycleMelody() {
+    const order = ["", ...SAL.MELODY_KEYS];
+    const current = state.isMelodyPlaying ? state.activeMelodyKey : "";
+    const next = order[(order.indexOf(current) + 1) % order.length];
+    selectMelody(next);
+  }
+
+  function startMelody(melodyKey) {
+    const melody = SAL.MELODIES[melodyKey];
+    if (!melody) return;
+
+    if (state.isMelodyPlaying && state.activeMelodyKey === melodyKey) {
+      stopMelody();
+      showToast(t("toastMelodyOff"));
+      return;
+    }
+
+    stopMelody();
+    if (initialAutoPlayTimer) {
+      clearTimeout(initialAutoPlayTimer);
+      initialAutoPlayTimer = null;
+    }
+    if (state.isAutoPlaying) {
+      toggleAutoplay(true);
+    }
+    if (!SAL.Audio.isEnabled()) {
+      SAL.Audio.setEnabled(true, true);
+    } else {
+      SAL.Audio.unlock();
+    }
+
+    state.isMelodyPlaying = true;
+    state.activeMelodyKey = melodyKey;
+    melodyIndex = 0;
+    syncToolbarStates();
+    showToast(`${t("toastMelodyOn")}${melody.name[state.lang]}`);
+    playNextMelodyNote();
+  }
+
+  function playNextMelodyNote() {
+    if (!state.isMelodyPlaying) return;
+    const melody = SAL.MELODIES[state.activeMelodyKey];
+    if (!melody || !melody.notes.length) return;
+
+    const note = melody.notes[melodyIndex];
+    const durationSec = Math.max(0.25, note.duration / 1000);
+
+    note.regions.forEach((idx) => {
+      const r = state.regions[idx];
+      if (!r) return;
+      if (r.phase === "revealing" || r.phase === "hiding") {
+        SAL.Audio.stopTone(idx);
+        r.phase = "hidden";
+        r.radius = 0;
+        r.frozen = false;
+      }
+      triggerRegion(idx, {
+        fromMapClick: false,
+        durationSec,
+        overrideFreq: note.frequency || null,
+      });
+    });
+
+    if (melodyToneTimer) clearTimeout(melodyToneTimer);
+    melodyToneTimer = setTimeout(() => {
+      note.regions.forEach((idx) => SAL.Audio.stopTone(idx));
+    }, note.duration + 180);
+
+    melodyIndex = (melodyIndex + 1) % melody.notes.length;
+    melodyTimer = setTimeout(playNextMelodyNote, note.delay);
+  }
+
+  function stopMelody() {
+    state.isMelodyPlaying = false;
+    if (melodyTimer) {
+      clearTimeout(melodyTimer);
+      melodyTimer = null;
+    }
+    if (melodyToneTimer) {
+      clearTimeout(melodyToneTimer);
+      melodyToneTimer = null;
+    }
+    for (let i = 0; i < 14; i++) {
+      state.regions[i].overrideFreq = null;
+      if (i < 12) state.regions[i].customDurationSec = null;
+    }
+    SAL.Audio.stopAll();
+    syncToolbarStates();
+  }
+
+  function clearAllRegions() {
+    if (state.isMelodyPlaying) stopMelody();
+    for (let i = 0; i < 12; i++) {
+      const r = state.regions[i];
+      if (r.phase !== "hidden") {
+        r.frozen = false;
+        r.phase = "hiding";
+        r.customDurationSec = 0.65;
+      }
+    }
+    syncToolbarStates();
+    ensureAnimationLoop();
+  }
+
+  function togglePauseAll() {
+    if (state.isMelodyPlaying) stopMelody();
+    if (state.isAutoPlaying) {
+      toggleAutoplay(false);
+      showToast(t("toastPaused"));
+      return;
+    }
+
+    const anyMoving = state.regions
+      .slice(0, 12)
+      .some((r) => (r.phase === "revealing" || r.phase === "hiding") && !r.frozen);
+
+    if (anyMoving) {
+      for (let i = 0; i < 12; i++) {
+        if (
+          state.regions[i].phase === "revealing" ||
+          state.regions[i].phase === "hiding"
+        ) {
+          state.regions[i].frozen = true;
+          SAL.Audio.stopTone(i);
+          updateRegionPillStyle(i);
+        }
+      }
+      showToast(t("toastPaused"));
+    } else {
+      let resumedAny = false;
+      for (let i = 0; i < 12; i++) {
+        const r = state.regions[i];
+        if (r.frozen) {
+          r.frozen = false;
+          r.customDurationSec = null;
+          resumedAny = true;
+          updateRegionPillStyle(i);
+        }
+      }
+      if (!resumedAny) {
+        // If nothing was frozen, animate all shown/hidden scripts gently
+        for (let i = 0; i < 12; i++) {
+          triggerRegion(i, { fromMapClick: false });
+        }
+      }
+      showToast(t("toastResumed"));
+      ensureAnimationLoop();
+    }
+    syncToolbarStates();
+  }
+
+  function setColorMode(mode) {
+    state.colorMode = mode;
+    syncToolbarStates();
+    regenerateTexturesAndRepaint(true, false);
+  }
+
+  function cycleColorMode() {
+    const modes = ["predefined", "random", "blue"];
+    const next = modes[(modes.indexOf(state.colorMode) + 1) % modes.length];
+    setColorMode(next);
+  }
+
+  function setOriginMode(mode) {
+    state.originMode = mode;
+    syncToolbarStates();
+    const labelMap = {
+      center: t("originCenter"),
+      predefined: t("originPredefined"),
+      random: t("originRandom"),
+    };
+    showToast(labelMap[mode] || mode);
+  }
+
+  function cycleOriginMode() {
+    const modes = ["center", "predefined", "random"];
+    const next = modes[(modes.indexOf(state.originMode) + 1) % modes.length];
+    setOriginMode(next);
+  }
+
+  function setFontFamily(family) {
+    state.fontFamily = family;
+    syncToolbarStates();
+    regenerateTexturesAndRepaint(false, false);
+  }
+
+  function cycleFontFamily() {
+    const families = ["sans-serif", "serif", "monospace", "cursive", "fantasy"];
+    const next =
+      families[(families.indexOf(state.fontFamily) + 1) % families.length];
+    setFontFamily(next);
+  }
+
+  function setTheme(theme) {
+    state.theme = theme;
+    applyTheme(true);
+    syncToolbarStates();
+    // Refresh colors for dark/light readability without changing random palette unless needed
+    regenerateTexturesAndRepaint(state.colorMode === "random", true);
+    const labelMap = {
+      light: t("themeLight"),
+      cream: t("themeCream"),
+      dark: t("themeDark"),
+    };
+    showToast(labelMap[theme] || theme);
+  }
+
+  function cycleTheme() {
+    const themes = ["light", "cream", "dark"];
+    const next = themes[(themes.indexOf(state.theme) + 1) % themes.length];
+    setTheme(next);
+  }
+
+  function toggleLang() {
+    const langs = ["sk", "en", "de"];
+    state.lang = langs[(langs.indexOf(state.lang) + 1) % langs.length];
+    try {
+      localStorage.setItem("sal_lang", state.lang);
+    } catch (_) {}
+    applyTranslations();
+    if (state.textMode === "title" || state.textMode === "peace") {
+      regenerateTexturesAndRepaint(false, true);
+    }
+    const labels = {
+      sk: "Jazyk: Slovenčina",
+      en: "Language: English",
+      de: "Sprache: Deutsch",
+    };
+    showToast(labels[state.lang] || state.lang.toUpperCase());
+  }
+
+  function toggleHelp(forceState = null) {
+    state.helpVisible =
+      forceState !== null ? Boolean(forceState) : !state.helpVisible;
+    dom.helpBackdrop.classList.toggle("open", state.helpVisible);
+    syncToolbarStates();
+    resetIdleTimer();
+  }
+
+  function handleSavePoster() {
+    const ok = SAL.Renderer.exportPoster(state.regions, {
+      theme: state.theme,
+    });
+    showToast(ok ? t("toastSaved") : t("toastSaveBlocked"), ok ? 1800 : 3800);
+  }
+
+  function handleRecordVideo() {
+    if (SAL.Renderer.isRecordingVideo()) {
+      SAL.Renderer.stopVideoRecording();
+      return;
+    }
+
+    const labelEl = dom.recordBtn.querySelector(".btn-label");
+    const audioStream = SAL.Audio.isRunning()
+      ? SAL.Audio.getMediaStream()
+      : null;
+
+    const started = SAL.Renderer.recordVideo({
+      durationMs: 5000,
+      getRegionStates: () => state.regions,
+      getTheme: () => state.theme,
+      audioStream,
+      onTick: (secLeft) => {
+        dom.recordBtn.classList.add("is-recording");
+        if (labelEl) labelEl.textContent = `● ${secLeft}s`;
+      },
+      onFinish: (ext) => {
+        dom.recordBtn.classList.remove("is-recording");
+        if (labelEl) labelEl.textContent = t("record");
+        showToast(`${t("toastRecordDone")} (.${ext})`, 2200);
+      },
+      onError: (reason) => {
+        dom.recordBtn.classList.remove("is-recording");
+        if (labelEl) labelEl.textContent = t("record");
+        showToast(
+          reason === "blocked"
+            ? t("toastRecordBlocked")
+            : t("toastRecordUnsupported"),
+          3800,
+        );
+      },
+    });
+
+    if (started) {
+      showToast(t("toastRecordStart"), 2000);
+    }
+  }
+
+  function updateSpeedFromSlider(rawVal) {
+    const parsed = parseInt(rawVal, 10);
+    if (Number.isNaN(parsed)) return;
+    state.speedSlider = Math.max(0, Math.min(100, parsed));
+    // Clear any fixed override on active non-melody script regions so speed takes effect immediately
+    if (!state.isMelodyPlaying) {
+      for (let i = 0; i < 12; i++) {
+        state.regions[i].customDurationSec = null;
+      }
+    }
+    dom.speedVal.textContent = getSpeedMultiplierLabel();
+  }
+
+  function updateFontSizeFromSlider(rawVal, commitImmediately = false) {
+    const parsed = parseInt(rawVal, 10);
+    if (Number.isNaN(parsed)) return;
+    state.fontSize = Math.max(8, Math.min(44, parsed));
+    syncToolbarStates();
+
+    if (commitImmediately) {
+      if (fontDebounceTimer) clearTimeout(fontDebounceTimer);
+      regenerateTexturesAndRepaint(false, false);
+    }
+  }
+
+  // --- Window Resize (preserves colors and proportional origins) ---
+  function handleResize() {
+    const prevDims = SAL.Renderer.getDimensions();
+    const prevW = prevDims.viewW || 1;
+    const prevH = prevDims.viewH || 1;
+
+    SAL.Renderer.resizeCanvases();
+    const nextDims = SAL.Renderer.getDimensions();
+
+    for (let i = 0; i < 14; i++) {
+      const r = state.regions[i];
+      const relX = r.clickX / prevW;
+      const relY = r.clickY / prevH;
+      r.clickX = Math.round(relX * nextDims.viewW);
+      r.clickY = Math.round(relY * nextDims.viewH);
+      const oldMax = r.maxRadius || 1;
+      r.maxRadius = computeMaxRadius(r.clickX, r.clickY);
+      if (r.phase === "shown") {
+        r.radius = r.maxRadius;
+      } else if (r.phase === "revealing" || r.phase === "hiding") {
+        r.radius = (r.radius / oldMax) * r.maxRadius;
+      }
+    }
+
+    // Regenerate textures at new viewport size WITHOUT wiping random colors!
+    regenerateTexturesAndRepaint(false, true);
+  }
+
+  // --- Event Binding ---
+  function bindEvents() {
+    // Unlock audio on first pointer or keyboard gesture
+    const unlockOnce = () => {
+      if (SAL.Audio.isEnabled()) SAL.Audio.unlock();
+    };
+    window.addEventListener("pointerdown", unlockOnce, { passive: true });
+    window.addEventListener("keydown", unlockOnce, { passive: true });
+
+    // SVG map regions (delegated click + hover card)
+    dom.mapSvg.addEventListener("click", (e) => {
+      const path = e.target.closest("path[data-region]");
+      if (!path) return;
+      const idx = parseInt(path.dataset.region, 10);
+      if (Number.isNaN(idx)) return;
+      e.stopPropagation();
+      triggerRegion(idx, {
+        fromMapClick: true,
+        clientX: e.clientX,
+        clientY: e.clientY,
+      });
+    });
+
+    dom.mapSvg.addEventListener("pointerover", (e) => {
+      const path = e.target.closest("path[data-region]");
+      if (!path) return;
+      const idx = parseInt(path.dataset.region, 10);
+      if (!Number.isNaN(idx)) showScriptCard(idx);
+    });
+
+    dom.mapSvg.addEventListener("pointerout", (e) => {
+      const path = e.target.closest("path[data-region]");
+      if (path) scheduleHideScriptCard();
+    });
+
+    // Subtle background click ripple outside UI controls
+    window.addEventListener("click", (e) => {
+      if (
+        e.target.closest("#menu-bar") ||
+        e.target.closest("#top-hud") ||
+        e.target.closest("#help-backdrop") ||
+        e.target.closest("path[data-region]")
+      ) {
+        return;
+      }
+      SAL.Renderer.createRipple(e.clientX, e.clientY, {
+        startRadius: 5,
+        speed: 260,
+        growing: true,
+        color: state.theme === "dark" ? "#94a3b8" : "#64748b",
+      });
+    });
+
+    // Toolbar buttons
+    dom.menuToggleBtn.addEventListener("click", () => {
+      toggleMenu();
+      showToast(state.isMenuVisible ? t("toastMenuOn") : t("toastMenuOff"));
+    });
+    dom.infoBtn.addEventListener("click", () => toggleHelp());
+    dom.helpCloseBtn.addEventListener("click", () => toggleHelp(false));
+    dom.helpBackdrop.addEventListener("click", (e) => {
+      if (e.target === dom.helpBackdrop) toggleHelp(false);
+    });
+
+    dom.autoplayBtn.addEventListener("click", () => {
+      toggleAutoplay(false);
+      showToast(state.isAutoPlaying ? t("toastAutoOn") : t("toastAutoOff"));
+    });
+    dom.melodySelect.addEventListener("change", (e) =>
+      selectMelody(e.target.value),
+    );
+    dom.soundBtn.addEventListener("click", () => toggleSound(true));
+    dom.clearBtn.addEventListener("click", () => {
+      clearAllRegions();
+      showToast(t("toastCleared"));
+    });
+    dom.replantBtn.addEventListener("click", () =>
+      regenerateTexturesAndRepaint(true, false),
+    );
+    dom.pauseBtn.addEventListener("click", () => togglePauseAll());
+    dom.saveBtn.addEventListener("click", () => handleSavePoster());
+    dom.recordBtn.addEventListener("click", () => handleRecordVideo());
+    dom.fadeBtn.addEventListener("click", () => toggleFadeOlder());
+    dom.originsBtn.addEventListener("click", () => toggleOrigins());
+    dom.fullscreenBtn.addEventListener("click", () => toggleFullscreen());
+    dom.langBtn.addEventListener("click", () => toggleLang());
+
+    // Auto-hide menu & script info after 5 seconds of mouse/pointer inactivity
+    window.addEventListener("pointermove", resetIdleTimer, { passive: true });
+    window.addEventListener("pointerdown", resetIdleTimer, { passive: true });
+    window.addEventListener("keydown", resetIdleTimer, { passive: true });
+    window.addEventListener("wheel", resetIdleTimer, { passive: true });
+    window.addEventListener("touchstart", resetIdleTimer, { passive: true });
+    document.addEventListener("fullscreenchange", () => {
+      if (!document.fullscreenElement && state.galleryMode) {
+        state.galleryMode = false;
+        document.body.classList.remove("kiosk-idle");
+        syncToolbarStates();
+      }
+    });
+
+    // Selects
+    dom.textModeSelect.addEventListener("change", (e) => setTextMode(e.target.value));
+    dom.customTextInput.addEventListener("input", (e) => {
+      state.customText = e.target.value;
+      if (customTextTimer) clearTimeout(customTextTimer);
+      customTextTimer = setTimeout(() => {
+        if (state.textMode === "custom") {
+          regenerateTexturesAndRepaint(false, true);
+        }
+      }, 450);
+    });
+    dom.customTextInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        if (customTextTimer) clearTimeout(customTextTimer);
+        state.customText = dom.customTextInput.value;
+        regenerateTexturesAndRepaint(false, false);
+        dom.customTextInput.blur();
+      } else if (e.key === "Escape") {
+        dom.customTextInput.blur();
+      }
+    });
+    dom.instrumentSelect.addEventListener("change", (e) =>
+      setInstrument(e.target.value),
+    );
+    dom.scaleSelect.addEventListener("change", (e) => setScale(e.target.value));
+    dom.colorSelect.addEventListener("change", (e) => setColorMode(e.target.value));
+    dom.originSelect.addEventListener("change", (e) => setOriginMode(e.target.value));
+    dom.fontSelect.addEventListener("change", (e) => setFontFamily(e.target.value));
+    dom.themeSelect.addEventListener("change", (e) => setTheme(e.target.value));
+
+    // Sliders (fixed base-10 parsing + live input & change listeners)
+    dom.volumeSlider.addEventListener("input", (e) =>
+      updateVolumeFromSlider(e.target.value),
+    );
+    dom.volumeSlider.addEventListener("change", (e) =>
+      updateVolumeFromSlider(e.target.value),
+    );
+    dom.speedSlider.addEventListener("input", (e) =>
+      updateSpeedFromSlider(e.target.value),
+    );
+    dom.speedSlider.addEventListener("change", (e) =>
+      updateSpeedFromSlider(e.target.value),
+    );
+    dom.fontSlider.addEventListener("input", (e) =>
+      updateFontSizeFromSlider(e.target.value, false),
+    );
+    dom.fontSlider.addEventListener("change", (e) =>
+      updateFontSizeFromSlider(e.target.value, true),
+    );
+
+    // Region & Overlay pills
+    dom.regionButtons.forEach((btn, idx) => {
+      if (!btn) return;
+      btn.addEventListener("click", () => {
+        triggerRegion(idx, {
+          fromMapClick: false,
+          reverseOnToggle: idx < 12,
+        });
+      });
+      if (idx < 12) {
+        btn.addEventListener("pointerenter", () => showScriptCard(idx));
+        btn.addEventListener("pointerleave", () => scheduleHideScriptCard());
+      }
+    });
+
+    // Global Keyboard Shortcuts (case-insensitive)
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && state.helpVisible) {
+        toggleHelp(false);
+        e.preventDefault();
+        return;
+      }
+      if (e.repeat) return;
+
+      const active = document.activeElement;
+      if (
+        active &&
+        (active.tagName === "INPUT" ||
+          active.tagName === "TEXTAREA" ||
+          active.tagName === "SELECT" ||
+          active.isContentEditable)
+      ) {
+        return;
+      }
+
+      const k = e.key.toLowerCase();
+
+      if (k in SAL.KEY_TO_REGION) {
+        const idx = SAL.KEY_TO_REGION[k];
+        triggerRegion(idx, { fromMapClick: false, reverseOnToggle: true });
+        showScriptCard(idx, 5000);
+        showToast(SAL.REGIONS[idx].name[state.lang]);
+        e.preventDefault();
+        return;
+      }
+
+      switch (k) {
+        case "m":
+          toggleMenu();
+          showToast(state.isMenuVisible ? t("toastMenuOn") : t("toastMenuOff"));
+          e.preventDefault();
+          break;
+        case "i":
+        case "?":
+          toggleHelp();
+          showToast(state.helpVisible ? t("toastInfoOpen") : t("toastInfoClosed"));
+          e.preventDefault();
+          break;
+        case "a":
+          toggleAutoplay(false);
+          showToast(state.isAutoPlaying ? t("toastAutoOn") : t("toastAutoOff"));
+          e.preventDefault();
+          break;
+        case "j":
+          cycleMelody();
+          e.preventDefault();
+          break;
+        case "k":
+          toggleLang();
+          e.preventDefault();
+          break;
+        case "w":
+          cycleTextMode();
+          e.preventDefault();
+          break;
+        case "n":
+          cycleInstrument();
+          e.preventDefault();
+          break;
+        case "q":
+          cycleScale();
+          e.preventDefault();
+          break;
+        case "u":
+          toggleFadeOlder();
+          e.preventDefault();
+          break;
+        case "h":
+          toggleOrigins();
+          e.preventDefault();
+          break;
+        case "v":
+          toggleFullscreen();
+          e.preventDefault();
+          break;
+        case "s":
+          toggleSound(true);
+          e.preventDefault();
+          break;
+        case "c":
+          clearAllRegions();
+          showToast(t("toastCleared"));
+          e.preventDefault();
+          break;
+        case "e":
+          regenerateTexturesAndRepaint(true, false);
+          e.preventDefault();
+          break;
+        case " ":
+        case "x":
+          togglePauseAll();
+          e.preventDefault();
+          break;
+        case "l":
+          cycleColorMode();
+          e.preventDefault();
+          break;
+        case "r":
+          cycleOriginMode();
+          e.preventDefault();
+          break;
+        case "f":
+          cycleFontFamily();
+          e.preventDefault();
+          break;
+        case "t":
+          cycleTheme();
+          e.preventDefault();
+          break;
+        case "d":
+          handleSavePoster();
+          e.preventDefault();
+          break;
+        case "z":
+          handleRecordVideo();
+          e.preventDefault();
+          break;
+        case "b":
+          triggerRegion(12, { fromMapClick: false });
+          showToast(
+            state.regions[12].phase === "hiding"
+              ? t("toastBordersHide")
+              : t("toastBordersShow"),
+          );
+          e.preventDefault();
+          break;
+        case "g":
+          triggerRegion(13, { fromMapClick: false });
+          showToast(
+            state.regions[13].phase === "hiding"
+              ? t("toastRegionsHide")
+              : t("toastRegionsShow"),
+          );
+          e.preventDefault();
+          break;
+        case "arrowup":
+        case "arrowdown": {
+          const delta = k === "arrowup" ? 4 : -4;
+          const nextSize = Math.max(8, Math.min(44, state.fontSize + delta));
+          if (nextSize !== state.fontSize) {
+            state.fontSize = nextSize;
+            syncToolbarStates();
+            showToast(`${t("small")}: ${nextSize}px`);
+            if (fontDebounceTimer) clearTimeout(fontDebounceTimer);
+            fontDebounceTimer = setTimeout(
+              () => regenerateTexturesAndRepaint(false, false),
+              450,
+            );
+          }
+          e.preventDefault();
+          break;
+        }
+        case "arrowleft":
+        case "arrowright": {
+          const delta = k === "arrowright" ? 10 : -10;
+          const nextSpeed = Math.max(0, Math.min(100, state.speedSlider + delta));
+          if (nextSpeed !== state.speedSlider) {
+            updateSpeedFromSlider(nextSpeed);
+            dom.speedSlider.value = String(state.speedSlider);
+            showToast(`${t("slow")}: ${getSpeedMultiplierLabel()}`);
+          }
+          e.preventDefault();
+          break;
+        }
+        default:
+          break;
+      }
+    });
+
+    // Touch pinch-to-zoom for font size
+    let initialPinchDist = null;
+    let initialFontSize = null;
+
+    window.addEventListener(
+      "touchstart",
+      (e) => {
+        if (e.touches.length === 2) {
+          initialPinchDist = Math.hypot(
+            e.touches[0].pageX - e.touches[1].pageX,
+            e.touches[0].pageY - e.touches[1].pageY,
+          );
+          initialFontSize = state.fontSize;
+        }
+      },
+      { passive: true },
+    );
+
+    window.addEventListener(
+      "touchmove",
+      (e) => {
+        if (e.touches.length === 2 && initialPinchDist !== null) {
+          e.preventDefault();
+          const dist = Math.hypot(
+            e.touches[0].pageX - e.touches[1].pageX,
+            e.touches[0].pageY - e.touches[1].pageY,
+          );
+          const nextSize = Math.round(
+            Math.max(8, Math.min(44, initialFontSize + (dist - initialPinchDist) * 0.06)),
+          );
+          if (nextSize !== state.fontSize) {
+            state.fontSize = nextSize;
+            syncToolbarStates();
+          }
+        }
+      },
+      { passive: false },
+    );
+
+    window.addEventListener("touchend", (e) => {
+      if (initialPinchDist !== null && e.touches.length < 2) {
+        initialPinchDist = null;
+        regenerateTexturesAndRepaint(false, false);
+      }
+    });
+
+    // Responsive window resize (debounced 320ms)
+    window.addEventListener("resize", () => {
+      if (resizeTimer) clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(handleResize, 320);
+    });
+  }
+
+  function cacheDom() {
+    dom.mapSvg = document.getElementById("map-svg");
+    dom.menuToggleBtn = document.getElementById("menu-toggle-btn");
+    dom.controlsRow = document.getElementById("controls-container");
+    dom.visualsRow = document.getElementById("visuals-container");
+    dom.regionsRow = document.getElementById("regions-container");
+
+    dom.infoBtn = document.getElementById("help-btn");
+    dom.autoplayBtn = document.getElementById("autoplay-btn");
+    dom.melodySelect = document.getElementById("melody-select");
+    dom.soundBtn = document.getElementById("sound-btn");
+    dom.clearBtn = document.getElementById("reset-btn");
+    dom.replantBtn = document.getElementById("replant-btn");
+    dom.pauseBtn = document.getElementById("pause-btn");
+    dom.saveBtn = document.getElementById("save-btn");
+    dom.recordBtn = document.getElementById("record-btn");
+    dom.fadeBtn = document.getElementById("fade-btn");
+    dom.originsBtn = document.getElementById("origins-btn");
+    dom.fullscreenBtn = document.getElementById("fullscreen-btn");
+    dom.langBtn = document.getElementById("lang-btn");
+
+    dom.textModeSelect = document.getElementById("text-mode-select");
+    dom.customTextInput = document.getElementById("custom-text-input");
+    dom.instrumentSelect = document.getElementById("instrument-select");
+    dom.scaleSelect = document.getElementById("scale-select");
+    dom.colorSelect = document.getElementById("color-mode-select");
+    dom.originSelect = document.getElementById("origin-mode-select");
+    dom.fontSelect = document.getElementById("font-family-select");
+    dom.themeSelect = document.getElementById("theme-select");
+
+    dom.volumeGroup = document.getElementById("volume-group");
+    dom.volumeSlider = document.getElementById("volume-slider");
+    dom.volumeLabel = document.getElementById("volume-title-label");
+    dom.volumeVal = document.getElementById("volume-val");
+
+    dom.speedGroup = document.getElementById("speed-group");
+    dom.speedSlider = document.getElementById("speed-slider");
+    dom.speedLabel = document.getElementById("speed-title-label");
+    dom.speedVal = document.getElementById("speed-val");
+
+    dom.fontGroup = document.getElementById("font-group");
+    dom.fontSlider = document.getElementById("font-slider");
+    dom.fontLabel = document.getElementById("font-title-label");
+    dom.fontVal = document.getElementById("font-val");
+
+    dom.scriptCard = document.getElementById("script-card");
+    dom.cardSwatch = document.getElementById("card-swatch");
+    dom.cardTitle = document.getElementById("card-title");
+    dom.cardType = document.getElementById("card-type");
+    dom.cardNote = document.getElementById("card-note");
+    dom.cardSample = document.getElementById("card-sample");
+    dom.cardColorName = document.getElementById("card-color-name");
+    dom.cardStory = document.getElementById("card-story");
+
+    dom.helpBackdrop = document.getElementById("help-backdrop");
+    dom.helpTitle = document.getElementById("help-title");
+    dom.helpSubtitle = document.getElementById("help-subtitle");
+    dom.helpIntro = document.getElementById("help-intro");
+    dom.helpControlsHeading = document.getElementById("help-controls-heading");
+    dom.helpControlsList = document.getElementById("help-controls-list");
+    dom.helpShortcutsHeading = document.getElementById("help-shortcuts-heading");
+    dom.helpShortcutsList = document.getElementById("help-shortcuts-list");
+    dom.helpCloseBtn = document.getElementById("help-close-btn");
+
+    dom.toast = document.getElementById("toast");
+
+    // Region buttons indexed 0..13
+    dom.regionButtons = new Array(14).fill(null);
+    for (let i = 0; i < SAL.REGIONS.length; i++) {
+      dom.regionButtons[i] = document.getElementById(SAL.REGIONS[i].linkId);
+    }
+    dom.regionButtons[12] = document.getElementById("borders-link");
+    dom.regionButtons[13] = document.getElementById("regions-link");
+  }
+
+  async function init() {
+    cacheDom();
+    applyTheme();
+    updateRegionColorsPalette(true);
+    SAL.Renderer.initCanvases();
+    if (state.showOrigins) {
+      SAL.Renderer.setOriginsVisible(true, state.activeColors);
+    }
+    applyTranslations();
+    bindEvents();
+
+    // Single clean initial generation (eliminates previous double startup generation)
+    await regenerateTexturesAndRepaint(false, false);
+
+    // Arm sound (unlocks smoothly on first user interaction)
+    SAL.Audio.setVolume(state.volume / 100);
+    SAL.Audio.setInstrument(state.instrument);
+    SAL.Audio.setScale(state.scale);
+    SAL.Audio.setEnabled(true, false);
+    syncToolbarStates();
+    resetIdleTimer();
+
+    // Launch autorun gently 3 seconds after load (unless user already interacted with autoplay/melody)
+    initialAutoPlayTimer = setTimeout(() => {
+      initialAutoPlayTimer = null;
+      if (!state.isAutoPlaying && !state.isMelodyPlaying) {
+        toggleAutoplay(false);
+      }
+    }, 3000);
+
+    // Register lightweight PWA Service Worker when served over http(s)
+    if (
+      "serviceWorker" in navigator &&
+      (location.protocol === "http:" || location.protocol === "https:")
+    ) {
+      navigator.serviceWorker.register("sw.js").catch(() => {});
+    }
+  }
+
+  window.addEventListener("DOMContentLoaded", init);
+})(window);
