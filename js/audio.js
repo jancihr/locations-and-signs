@@ -4,7 +4,7 @@
    stereo panning, dynamics compression, reverb, and volume control.
    ========================================================================== */
 
-(function (global) {
+(function (global) { 
   const SAL = (global.SAL = global.SAL || {});
 
   let audioCtx = null;

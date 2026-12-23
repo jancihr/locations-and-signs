@@ -2,7 +2,7 @@ const CACHE_NAME = "signs-and-locations-v2";
 const CORE_ASSETS = [
   "./",
   "./index.html",
-  "./styles.css",
+  "./styles.css", 
   "./manifest.json",
   "./js/config.js",
   "./js/audio.js",

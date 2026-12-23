@@ -2,7 +2,7 @@
    SIGNS AND LOCATIONS — Unified State Machine, UI Controller & Interaction
    ========================================================================== */
 
-(function (global) {
+(function (global) { 
   const SAL = (global.SAL = global.SAL || {});
 
   function detectInitialLang() {
