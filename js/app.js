@@ -37,17 +37,9 @@
     return "en";
   }
 
-  function detectInitialTheme() {
-    try {
-      const saved = localStorage.getItem("sal_theme_user");
-      if (saved === "light" || saved === "cream" || saved === "dark") return saved;
-    } catch (_) {}
-    return "dark";
-  }
-
   const state = {
     lang: detectInitialLang(),
-    theme: detectInitialTheme(),
+    theme: "dark",
     colorMode: "predefined", // "predefined" | "random" | "blue"
     originMode: "predefined", // "center" | "predefined" | "random"
     textMode: "random", // "random" | "title" | "peace" | "custom"
@@ -422,17 +414,12 @@
     dom.volumeVal.textContent = `${state.volume}%`;
   }
 
-  function applyTheme(persist = false) {
+  function applyTheme() {
     document.body.dataset.theme = state.theme;
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
       const map = { light: "#ffffff", cream: "#f5efe3", dark: "#0c1018" };
       metaTheme.setAttribute("content", map[state.theme] || "#0c1018");
-    }
-    if (persist) {
-      try {
-        localStorage.setItem("sal_theme_user", state.theme);
-      } catch (_) {}
     }
   }
 
@@ -1615,7 +1602,7 @@
 
   function setTheme(theme) {
     state.theme = theme;
-    applyTheme(true);
+    applyTheme();
     syncToolbarStates();
     // Refresh colors for dark/light readability without changing random palette unless needed
     regenerateTexturesAndRepaint(state.colorMode === "random", true);

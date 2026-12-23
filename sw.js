@@ -1,4 +1,4 @@
-const CACHE_NAME = "signs-and-locations-v7";
+const CACHE_NAME = "signs-and-locations-v8";
 const CORE_ASSETS = [
   "./",
   "./index.html",
@@ -27,7 +27,13 @@ const CORE_ASSETS = [
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(CORE_ASSETS)),
+    caches
+      .open(CACHE_NAME)
+      .then((cache) =>
+        cache.addAll(
+          CORE_ASSETS.map((url) => new Request(url, { cache: "no-cache" })),
+        ),
+      ),
   );
   self.skipWaiting();
 });
@@ -45,11 +51,15 @@ self.addEventListener("activate", (event) => {
   self.clients.claim();
 });
 
-// Network-first so local updates appear immediately, falling back to cache offline
+// Network-first with HTTP cache revalidation (ETag / Last-Modified),
+// falling back to offline cache only when the network fails
 self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
+  const url = new URL(event.request.url);
+  if (url.origin !== self.location.origin) return;
+
   event.respondWith(
-    fetch(event.request)
+    fetch(event.request, { cache: "no-cache" })
       .then((response) => {
         if (response && response.status === 200 && response.type === "basic") {
           const clone = response.clone();
