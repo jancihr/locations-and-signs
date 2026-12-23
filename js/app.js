@@ -2590,13 +2590,13 @@
     syncToolbarStates();
     resetIdleTimer();
 
-    // Launch autorun gently 3 seconds after load (unless user already interacted with autoplay/melody)
+    // Launch autorun gently 2 seconds after load (unless user already interacted with autoplay/melody)
     initialAutoPlayTimer = setTimeout(() => {
       initialAutoPlayTimer = null;
       if (!state.isAutoPlaying && !state.isMelodyPlaying) {
         toggleAutoplay(false);
       }
-    }, 3000);
+    }, 2000);
 
     // Register PWA Service Worker only on production HTTPS (never on localhost / 127.0.0.1)
     if ("serviceWorker" in navigator) {
