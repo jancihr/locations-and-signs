@@ -259,14 +259,7 @@
     tCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
     tCtx.clearRect(0, 0, viewW, viewH);
 
-    let fillStyle = color;
-    if (isBlueMode) {
-      if (options.theme === "dark") {
-        fillStyle = `hsl(${215 + Math.random() * 25}, ${80 + Math.random() * 15}%, ${64 + Math.random() * 16}%)`;
-      } else {
-        fillStyle = `hsl(238, ${72 + Math.random() * 24}%, ${28 + Math.random() * 18}%)`;
-      }
-    }
+    const fillStyle = color;
 
     const variation = Math.max(1, Math.round(fontSize * 0.18));
     let minVar = -variation;
@@ -521,6 +514,10 @@
       g: parseInt(clean.slice(2, 4), 16) || 0,
       b: parseInt(clean.slice(4, 6), 16) || 0,
     };
+  }
+
+  function setOriginsColors(colors) {
+    if (colors) originsColors = colors.slice();
   }
 
   function setOriginsVisible(visible, colors) {
@@ -976,6 +973,7 @@
     drawLayer,
     clearLayer,
     setCanvasZIndex,
+    setOriginsColors,
     setOriginsVisible,
     createRipple,
     exportPoster,

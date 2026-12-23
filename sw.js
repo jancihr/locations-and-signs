@@ -1,4 +1,4 @@
-const CACHE_NAME = "signs-and-locations-v4";
+const CACHE_NAME = "signs-and-locations-v5";
 const CORE_ASSETS = [
   "./",
   "./index.html",

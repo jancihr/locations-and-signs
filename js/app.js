@@ -151,9 +151,6 @@
     if (index >= 12) {
       return SAL.OVERLAY_LAYERS[index - 12].color;
     }
-    if (state.colorMode === "blue") {
-      return state.theme === "dark" ? "#60a5fa" : "#1b00b3";
-    }
     return state.activeColors[index];
   }
 
@@ -197,6 +194,26 @@
     return state.theme === "dark" ? "#f3f4f6" : "#111827";
   }
 
+  function describeHueName(hex) {
+    const { r, g, b } = hexToRgbObj(hex);
+    const rn = r / 255;
+    const gn = g / 255;
+    const bn = b / 255;
+    const max = Math.max(rn, gn, bn);
+    const min = Math.min(rn, gn, bn);
+    const d = max - min;
+    let h = 0;
+    if (d > 0.0001) {
+      if (max === rn) h = ((gn - bn) / d + (gn < bn ? 6 : 0)) * 60;
+      else if (max === gn) h = ((bn - rn) / d + 2) * 60;
+      else h = ((rn - gn) / d + 4) * 60;
+    }
+    const names = t("hueNames");
+    if (!Array.isArray(names) || names.length === 0) return hex.toUpperCase();
+    const bucket = Math.floor(((h + 15) % 360) / 30) % names.length;
+    return names[bucket];
+  }
+
   function updateRegionColorsPalette(forceRandomize = true) {
     if (state.colorMode === "predefined") {
       for (let i = 0; i < 12; i++) {
@@ -216,10 +233,23 @@
         state.activeColors[i] = hslToHex(h, s, l);
       }
     } else if (state.colorMode === "blue") {
-      const ink = state.theme === "dark" ? "#60a5fa" : "#1b00b3";
       for (let i = 0; i < 12; i++) {
-        state.activeColors[i] = ink;
+        if (state.theme === "dark") {
+          const h = 212 + ((i * 7) % 24);
+          const s = 0.8 + ((i % 3) * 0.06);
+          const l = 0.62 + ((i % 4) * 0.05);
+          state.activeColors[i] = hslToHex(h, s, l);
+        } else {
+          const h = 232 + ((i * 5) % 14);
+          const s = 0.76 + ((i % 3) * 0.08);
+          const l = 0.28 + ((i % 4) * 0.05);
+          state.activeColors[i] = hslToHex(h, s, l);
+        }
       }
+    }
+
+    if (SAL.Renderer && typeof SAL.Renderer.setOriginsColors === "function") {
+      SAL.Renderer.setOriginsColors(state.activeColors);
     }
   }
 
@@ -608,8 +638,17 @@
     }
     dom.cardSample.textContent = sampleText;
     dom.cardSample.style.color = color;
-    dom.cardColorName.textContent = `${reg.colorName[state.lang]} — `;
-    dom.cardStory.textContent = reg.story[state.lang];
+
+    if (state.colorMode === "blue") {
+      dom.cardColorName.textContent = `${t("blueInkName")} (${color.toUpperCase()}) — `;
+      dom.cardStory.textContent = t("blueInkStory");
+    } else if (state.colorMode === "random") {
+      dom.cardColorName.textContent = `${describeHueName(color)} (${color.toUpperCase()}) — `;
+      dom.cardStory.textContent = t("randomColorStory");
+    } else {
+      dom.cardColorName.textContent = `${reg.colorName[state.lang]} — `;
+      dom.cardStory.textContent = reg.story[state.lang];
+    }
     dom.scriptCard.classList.add("visible");
 
     if (typeof autoHideMs === "number" && autoHideMs > 0) {
@@ -656,6 +695,9 @@
         SAL.Renderer.drawLayer(i, state.regions[i]);
       }
       updateAllRegionPillStyles();
+      if (lastHoveredRegion !== null && dom.scriptCard.classList.contains("visible")) {
+        showScriptCard(lastHoveredRegion);
+      }
       if (!silent) showToast(t("ready"), 1300);
     } finally {
       isRegenerating = false;
