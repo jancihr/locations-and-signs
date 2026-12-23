@@ -6,7 +6,7 @@
   const SAL = (global.SAL = global.SAL || {});
 
   const assetCache = {
-    landMask: null, 
+    landMask: null,
     borders: null,
     regionMasks: new Array(12).fill(null),
   };
@@ -734,17 +734,21 @@
   let recordStopTimer = null;
   let recordCountdownTimer = null;
 
-  function pickSupportedVideoMime() {
+  function pickSupportedVideoMime(hasAudio) {
     if (typeof MediaRecorder === "undefined") return "";
-    const candidates = [
-      "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
-      "video/mp4",
-      "video/webm;codecs=vp9,opus",
-      "video/webm;codecs=vp8,opus",
-      "video/webm;codecs=vp9",
-      "video/webm;codecs=vp8",
-      "video/webm",
-    ];
+    const candidates = hasAudio
+      ? [
+          "video/webm;codecs=vp9,opus",
+          "video/webm;codecs=vp8,opus",
+          "video/webm",
+          "video/mp4",
+        ]
+      : [
+          "video/webm;codecs=vp9",
+          "video/webm;codecs=vp8",
+          "video/webm",
+          "video/mp4",
+        ];
     for (const mime of candidates) {
       if (MediaRecorder.isTypeSupported(mime)) return mime;
     }
@@ -765,19 +769,29 @@
       dark: "#0c1018",
     };
 
-    // Cap recording resolution cleanly at max 1920px wide & even dimensions (H.264-safe)
+    // Cap recording resolution cleanly at max 1600px wide & even dimensions
     const rawW = Math.max(2, Math.round(viewW * dpr));
     const rawH = Math.max(2, Math.round(viewH * dpr));
-    const scaleFactor = rawW > 1920 ? 1920 / rawW : 1;
+    const scaleFactor = rawW > 1600 ? 1600 / rawW : 1;
     const recW = Math.max(2, Math.round((rawW * scaleFactor) / 2) * 2);
     const recH = Math.max(2, Math.round((rawH * scaleFactor) / 2) * 2);
 
     const recCanvas = document.createElement("canvas");
     recCanvas.width = recW;
     recCanvas.height = recH;
+    recCanvas.style.cssText =
+      "position:fixed;left:-9999px;top:-9999px;width:2px;height:2px;opacity:0.001;pointer-events:none;";
+    document.body.appendChild(recCanvas);
     const rCtx = recCanvas.getContext("2d");
 
+    function detachRecCanvas() {
+      if (recCanvas.parentNode) {
+        recCanvas.parentNode.removeChild(recCanvas);
+      }
+    }
+
     if (typeof recCanvas.captureStream !== "function") {
+      detachRecCanvas();
       if (options.onError) options.onError("unsupported");
       return false;
     }
@@ -810,27 +824,31 @@
       }
     }
 
-    // Draw initial frame before captureStream starts
+    // Draw initial frame & verify canvas isn't tainted on file:// origins
     try {
       renderRecordFrame();
-      // Quick taint check on file:// origins
       recCanvas.toDataURL("image/png");
     } catch (_) {
+      detachRecCanvas();
       if (options.onError) options.onError("blocked");
       return false;
     }
 
     const canvasStream = recCanvas.captureStream(30);
-    const combinedTracks = [...canvasStream.getVideoTracks()];
-    if (options.audioStream) {
-      options.audioStream.getAudioTracks().forEach((tr) => combinedTracks.push(tr));
-    }
-    const stream = new MediaStream(combinedTracks);
+    const videoTracks = canvasStream.getVideoTracks();
+    const primaryVideoTrack = videoTracks[0] || null;
+    const audioTracks = options.audioStream
+      ? options.audioStream
+          .getAudioTracks()
+          .filter((tr) => tr.readyState === "live")
+      : [];
+    const hasAudio = audioTracks.length > 0;
+    const stream = new MediaStream([...videoTracks, ...audioTracks]);
 
-    const mimeType = pickSupportedVideoMime();
+    const mimeType = pickSupportedVideoMime(hasAudio);
     const recorderOpts = mimeType
-      ? { mimeType, videoBitsPerSecond: 6000000 }
-      : { videoBitsPerSecond: 6000000 };
+      ? { mimeType, videoBitsPerSecond: 5000000 }
+      : { videoBitsPerSecond: 5000000 };
 
     let recorder;
     try {
@@ -838,20 +856,19 @@
     } catch (_) {
       try {
         recorder = new MediaRecorder(stream);
-      } catch (err) {
+      } catch (_) {
+        canvasStream.getTracks().forEach((tr) => tr.stop());
+        detachRecCanvas();
         if (options.onError) options.onError("unsupported");
         return false;
       }
     }
 
     const chunks = [];
+    let failed = false;
     activeRecorder = recorder;
 
-    recorder.ondataavailable = (e) => {
-      if (e.data && e.data.size > 0) chunks.push(e.data);
-    };
-
-    recorder.onstop = () => {
+    function cleanupTimers() {
       if (recordRafId) {
         cancelAnimationFrame(recordRafId);
         recordRafId = null;
@@ -864,12 +881,36 @@
         clearInterval(recordCountdownTimer);
         recordCountdownTimer = null;
       }
+    }
+
+    recorder.ondataavailable = (e) => {
+      if (e.data && e.data.size > 0) chunks.push(e.data);
+    };
+
+    recorder.onerror = () => {
+      failed = true;
+      cleanupTimers();
       canvasStream.getTracks().forEach((tr) => tr.stop());
+      detachRecCanvas();
       activeRecorder = null;
+      if (options.onError) options.onError("unsupported");
+    };
+
+    recorder.onstop = () => {
+      cleanupTimers();
+      canvasStream.getTracks().forEach((tr) => tr.stop());
+      detachRecCanvas();
+      activeRecorder = null;
+      if (failed) return;
 
       const finalMime = recorder.mimeType || mimeType || "video/webm";
-      const ext = finalMime.includes("mp4") ? "mp4" : "webm";
       const blob = new Blob(chunks, { type: finalMime });
+      if (blob.size === 0) {
+        if (options.onError) options.onError("unsupported");
+        return;
+      }
+
+      const ext = finalMime.includes("mp4") ? "mp4" : "webm";
       const url = URL.createObjectURL(blob);
 
       const now = new Date();
@@ -889,10 +930,17 @@
     function loop() {
       if (!activeRecorder || activeRecorder.state !== "recording") return;
       renderRecordFrame();
+      if (
+        primaryVideoTrack &&
+        typeof primaryVideoTrack.requestFrame === "function"
+      ) {
+        primaryVideoTrack.requestFrame();
+      }
       recordRafId = requestAnimationFrame(loop);
     }
 
-    recorder.start(250);
+    recorder.start();
+    renderRecordFrame();
     recordRafId = requestAnimationFrame(loop);
 
     const startTime = Date.now();

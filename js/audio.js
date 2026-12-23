@@ -4,7 +4,7 @@
    stereo panning, dynamics compression, reverb, and volume control.
    ========================================================================== */
 
-(function (global) { 
+(function (global) {
   const SAL = (global.SAL = global.SAL || {});
 
   let audioCtx = null;
@@ -14,6 +14,7 @@
   let wetGain = null;
   let convolver = null;
   let streamDest = null;
+  let streamKeepAlive = null;
   let enabled = false;
 
   let masterVolume = 0.8; // 0..1
@@ -369,14 +370,21 @@
   }
 
   function getMediaStream() {
-    if (!enabled) return null;
-    const ctx = ensureContext();
-    if (!ctx || typeof ctx.createMediaStreamDestination !== "function") {
+    if (!enabled || !audioCtx || audioCtx.state !== "running") return null;
+    if (typeof audioCtx.createMediaStreamDestination !== "function") {
       return null;
     }
     if (!streamDest) {
-      streamDest = ctx.createMediaStreamDestination();
+      streamDest = audioCtx.createMediaStreamDestination();
       masterGain.connect(streamDest);
+      // Silent keep-alive ensures MediaRecorder always receives continuous audio frames
+      if (typeof audioCtx.createConstantSource === "function") {
+        const silentSrc = audioCtx.createConstantSource();
+        silentSrc.offset.value = 0;
+        silentSrc.connect(streamDest);
+        silentSrc.start();
+        streamKeepAlive = silentSrc;
+      }
     }
     return streamDest.stream;
   }

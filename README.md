@@ -5,7 +5,7 @@ Created by **Zorka Lednárová** & **Jan Hreno**.
 
 ---
 
-## Features 
+## Features
 
 - **12 Global Writing Systems**: Arabic, Armenian, Brahmic, Chinese, Cyrillic, Ethiopian (Ge'ez), Georgian, Greek, Hebrew, Japanese, Korean (Hangul), and Latin — rendered live at HiDPI/Retina resolution with smart glyph filtering and full-globe cursive shaping.
 - **Interactive World Map**: Click any region on the SVG world map to bloom its script from your click point, or hover to inspect its cultural color symbolism, native phrase (*"Signs and Locations"*), script family, and tuned musical note.

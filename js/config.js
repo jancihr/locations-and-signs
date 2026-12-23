@@ -5,7 +5,7 @@
 (function (global) {
   const SAL = (global.SAL = global.SAL || {});
 
-  SAL.MAP_WIDTH = 2320; 
+  SAL.MAP_WIDTH = 2320;
   SAL.MAP_HEIGHT = 1474;
 
   // 12 Writing Systems (indices 0-11)

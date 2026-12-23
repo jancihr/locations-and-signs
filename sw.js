@@ -1,8 +1,8 @@
-const CACHE_NAME = "signs-and-locations-v2";
+const CACHE_NAME = "signs-and-locations-v3";
 const CORE_ASSETS = [
   "./",
   "./index.html",
-  "./styles.css", 
+  "./styles.css",
   "./manifest.json",
   "./js/config.js",
   "./js/audio.js",
@@ -45,13 +45,22 @@ self.addEventListener("activate", (event) => {
   self.clients.claim();
 });
 
+// Network-first so local updates appear immediately, falling back to cache offline
 self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
   event.respondWith(
-    caches.match(event.request).then(
-      (cached) =>
-        cached ||
-        fetch(event.request).catch(() => caches.match("./index.html")),
-    ),
+    fetch(event.request)
+      .then((response) => {
+        if (response && response.status === 200 && response.type === "basic") {
+          const clone = response.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+        }
+        return response;
+      })
+      .catch(() =>
+        caches
+          .match(event.request)
+          .then((cached) => cached || caches.match("./index.html")),
+      ),
   );
 });

@@ -2,7 +2,7 @@
    SIGNS AND LOCATIONS — Unified State Machine, UI Controller & Interaction
    ========================================================================== */
 
-(function (global) { 
+(function (global) {
   const SAL = (global.SAL = global.SAL || {});
 
   function detectInitialLang() {
@@ -1939,12 +1939,31 @@
       }
     }, 3000);
 
-    // Register lightweight PWA Service Worker when served over http(s)
-    if (
-      "serviceWorker" in navigator &&
-      (location.protocol === "http:" || location.protocol === "https:")
-    ) {
-      navigator.serviceWorker.register("sw.js").catch(() => {});
+    // Register PWA Service Worker only on production HTTPS (never on localhost / 127.0.0.1)
+    if ("serviceWorker" in navigator) {
+      const isLocalhost =
+        location.hostname === "localhost" ||
+        location.hostname === "127.0.0.1" ||
+        location.hostname === "::1";
+      if (location.protocol === "https:" && !isLocalhost) {
+        navigator.serviceWorker.register("sw.js").catch(() => {});
+      } else if (isLocalhost) {
+        // Automatically clean up any previously registered local SW & cache
+        navigator.serviceWorker
+          .getRegistrations()
+          .then((regs) => regs.forEach((reg) => reg.unregister()))
+          .catch(() => {});
+        if ("caches" in window) {
+          caches
+            .keys()
+            .then((keys) =>
+              keys
+                .filter((k) => k.startsWith("signs-and-locations-"))
+                .forEach((k) => caches.delete(k)),
+            )
+            .catch(() => {});
+        }
+      }
     }
   }
 
