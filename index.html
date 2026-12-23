@@ -60,39 +60,33 @@
           <span class="kbd">←→</span>
         </label>
 
-        <div id="melody-dropdown" class="melody-dropdown">
-          <button
-            id="melody-btn"
-            type="button"
-            class="ui-btn"
-            aria-haspopup="listbox"
-            aria-expanded="false"
-          >
+        <div id="melody-dropdown" class="ui-dropdown">
+          <button id="melody-btn" type="button" class="ui-btn" aria-haspopup="listbox" aria-expanded="false">
             <span class="btn-label">Melody: Off</span>
             <span class="dropdown-caret" aria-hidden="true">▾</span>
             <span class="kbd">J</span>
           </button>
-          <div
-            id="melody-menu"
-            class="melody-menu hidden"
-            role="listbox"
-            aria-label="Melody"
-          ></div>
+          <div id="melody-menu" class="ui-dropdown-menu hidden" role="listbox" aria-label="Melody"></div>
         </div>
         <button id="sound-btn" type="button" class="ui-btn">
           <span class="btn-label">Sound</span><span class="kbd">S</span>
         </button>
-        <select id="instrument-select" class="ui-select">
-          <option value="ethereal">Sound: Ethereal [N]</option>
-          <option value="kalimba">Sound: Kalimba [N]</option>
-          <option value="harp">Sound: Crystal Harp [N]</option>
-          <option value="pad">Sound: Warm Pad [N]</option>
-        </select>
-        <select id="scale-select" class="ui-select">
-          <option value="major">Scale: C Major [Q]</option>
-          <option value="pentatonic">Scale: Pentatonic [Q]</option>
-          <option value="minor">Scale: A Minor [Q]</option>
-        </select>
+        <div id="instrument-dropdown" class="ui-dropdown">
+          <button id="instrument-btn" type="button" class="ui-btn" aria-haspopup="listbox" aria-expanded="false">
+            <span class="btn-label">Sound: Ethereal</span>
+            <span class="dropdown-caret" aria-hidden="true">▾</span>
+            <span class="kbd">N</span>
+          </button>
+          <div id="instrument-menu" class="ui-dropdown-menu hidden" role="listbox" aria-label="Instrument"></div>
+        </div>
+        <div id="scale-dropdown" class="ui-dropdown">
+          <button id="scale-btn" type="button" class="ui-btn" aria-haspopup="listbox" aria-expanded="false">
+            <span class="btn-label">Scale: C Major</span>
+            <span class="dropdown-caret" aria-hidden="true">▾</span>
+            <span class="kbd">Q</span>
+          </button>
+          <div id="scale-menu" class="ui-dropdown-menu hidden" role="listbox" aria-label="Scale"></div>
+        </div>
         <label id="volume-group" class="slider-group">
           <span id="volume-title-label">Vol</span>
           <input type="range" id="volume-slider" min="0" max="100" step="1" value="80" />
@@ -102,12 +96,14 @@
 
       <!-- Expanded Row 2: Typography, Visuals, Effects & App Utilities -->
       <div id="visuals-container" class="dock-row hidden">
-        <select id="text-mode-select" class="ui-select">
-          <option value="random">Text: Random Letters [W]</option>
-          <option value="title">Text: Signs & Locations [W]</option>
-          <option value="peace">Text: Peace · Light · Love [W]</option>
-          <option value="custom">Text: Custom… [W]</option>
-        </select>
+        <div id="text-mode-dropdown" class="ui-dropdown">
+          <button id="text-mode-btn" type="button" class="ui-btn" aria-haspopup="listbox" aria-expanded="false">
+            <span class="btn-label">Text: Random Letters</span>
+            <span class="dropdown-caret" aria-hidden="true">▾</span>
+            <span class="kbd">W</span>
+          </button>
+          <div id="text-mode-menu" class="ui-dropdown-menu hidden" role="listbox" aria-label="Text Mode"></div>
+        </div>
         <input
           type="text"
           id="custom-text-input"
@@ -119,13 +115,14 @@
         <button id="replant-btn" type="button" class="ui-btn">
           <span class="btn-label">Replant</span><span class="kbd">E</span>
         </button>
-        <select id="font-family-select" class="ui-select">
-          <option value="sans-serif">Font: Sans Serif</option>
-          <option value="serif">Font: Serif</option>
-          <option value="monospace">Font: Monospace</option>
-          <option value="cursive">Font: Cursive</option>
-          <option value="fantasy">Font: Fantasy</option>
-        </select>
+        <div id="font-family-dropdown" class="ui-dropdown">
+          <button id="font-family-btn" type="button" class="ui-btn" aria-haspopup="listbox" aria-expanded="false">
+            <span class="btn-label">Font: Sans Serif</span>
+            <span class="dropdown-caret" aria-hidden="true">▾</span>
+            <span class="kbd">F</span>
+          </button>
+          <div id="font-family-menu" class="ui-dropdown-menu hidden" role="listbox" aria-label="Font Family"></div>
+        </div>
         <label id="font-group" class="slider-group">
           <span id="font-title-label">Size</span>
           <input type="range" id="font-slider" min="8" max="44" step="1" value="12" />
@@ -133,21 +130,30 @@
           <span class="kbd">↑↓</span>
         </label>
 
-        <select id="color-mode-select" class="ui-select">
-          <option value="predefined">Colors: Cultural</option>
-          <option value="random">Colors: Random</option>
-          <option value="blue">Colors: Blue Ink</option>
-        </select>
-        <select id="theme-select" class="ui-select">
-          <option value="light">Paper: White</option>
-          <option value="cream">Paper: Cream</option>
-          <option value="dark" selected>Paper: Night</option>
-        </select>
-        <select id="origin-mode-select" class="ui-select">
-          <option value="center">Origin: Center</option>
-          <option value="predefined" selected>Origin: Home</option>
-          <option value="random">Origin: Anywhere</option>
-        </select>
+        <div id="color-mode-dropdown" class="ui-dropdown">
+          <button id="color-mode-btn" type="button" class="ui-btn" aria-haspopup="listbox" aria-expanded="false">
+            <span class="btn-label">Colors: Cultural</span>
+            <span class="dropdown-caret" aria-hidden="true">▾</span>
+            <span class="kbd">L</span>
+          </button>
+          <div id="color-mode-menu" class="ui-dropdown-menu hidden" role="listbox" aria-label="Colors"></div>
+        </div>
+        <div id="theme-dropdown" class="ui-dropdown">
+          <button id="theme-btn" type="button" class="ui-btn" aria-haspopup="listbox" aria-expanded="false">
+            <span class="btn-label">Paper: Night</span>
+            <span class="dropdown-caret" aria-hidden="true">▾</span>
+            <span class="kbd">T</span>
+          </button>
+          <div id="theme-menu" class="ui-dropdown-menu hidden" role="listbox" aria-label="Paper Theme"></div>
+        </div>
+        <div id="origin-mode-dropdown" class="ui-dropdown">
+          <button id="origin-mode-btn" type="button" class="ui-btn" aria-haspopup="listbox" aria-expanded="false">
+            <span class="btn-label">Origin: Home</span>
+            <span class="dropdown-caret" aria-hidden="true">▾</span>
+            <span class="kbd">R</span>
+          </button>
+          <div id="origin-mode-menu" class="ui-dropdown-menu hidden" role="listbox" aria-label="Origin Mode"></div>
+        </div>
         <button id="fade-btn" type="button" class="ui-btn">
           <span class="btn-label">Fade Old</span><span class="kbd">U</span>
         </button>

@@ -296,9 +296,8 @@ body.kiosk-idle #script-card {
   padding: 0;
 }
 
-/* Buttons & Selects */
-.ui-btn,
-.ui-select {
+/* Buttons */
+.ui-btn {
   appearance: none;
   -webkit-appearance: none;
   display: inline-flex;
@@ -321,8 +320,7 @@ body.kiosk-idle #script-card {
   transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, transform 80ms ease;
 }
 
-.ui-btn:hover,
-.ui-select:hover {
+.ui-btn:hover {
   background: var(--bg-control-hover);
   border-color: var(--border-strong);
 }
@@ -332,14 +330,12 @@ body.kiosk-idle #script-card {
 }
 
 .ui-btn:focus-visible,
-.ui-select:focus-visible,
 .region-btn:focus-visible {
   outline: 2px solid #3b82f6;
   outline-offset: 2px;
 }
 
-.ui-btn.is-active,
-.ui-select.is-active {
+.ui-btn.is-active {
   background-color: var(--accent-active-bg);
   color: var(--accent-active-text);
   border-color: var(--accent-active-bg);
@@ -370,17 +366,8 @@ body.kiosk-idle #script-card {
   border: 1px solid currentColor;
 }
 
-.ui-select {
-  padding-right: 24px;
-  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%),
-    linear-gradient(135deg, currentColor 50%, transparent 50%);
-  background-position: calc(100% - 12px) 50%, calc(100% - 7px) 50%;
-  background-size: 5px 5px, 5px 5px;
-  background-repeat: no-repeat;
-}
-
-/* Custom Upward Melody Dropdown (avoids macOS Chrome native <select> jump) */
-.melody-dropdown {
+/* Unified Upward Custom Dropdowns (consistent across macOS Chrome, Safari & Touch) */
+.ui-dropdown {
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -392,12 +379,12 @@ body.kiosk-idle #script-card {
   margin-left: 1px;
 }
 
-.melody-menu {
+.ui-dropdown-menu {
   position: absolute;
   bottom: calc(100% + 6px);
   left: 50%;
   transform: translateX(-50%);
-  min-width: 192px;
+  min-width: 176px;
   max-width: 240px;
   max-height: 270px;
   overflow-y: auto;
@@ -414,11 +401,11 @@ body.kiosk-idle #script-card {
   z-index: 1200;
 }
 
-.melody-menu.hidden {
+.ui-dropdown-menu.hidden {
   display: none;
 }
 
-.melody-item {
+.ui-dropdown-item {
   appearance: none;
   -webkit-appearance: none;
   display: flex;
@@ -440,11 +427,11 @@ body.kiosk-idle #script-card {
   transition: background-color 120ms ease, color 120ms ease;
 }
 
-.melody-item:hover {
+.ui-dropdown-item:hover {
   background: var(--bg-control-hover);
 }
 
-.melody-item.is-selected {
+.ui-dropdown-item.is-selected {
   background: var(--accent-active-bg);
   color: var(--accent-active-text);
   font-weight: 600;
@@ -727,18 +714,17 @@ body.touch-device .slider-group .kbd {
 
   #menu-bar {
     bottom: 10px;
-    width: 96vw;
+    left: 8px;
+    right: 8px;
   }
 
   .dock-row {
     padding: 4px 0;
     gap: 5px;
-    max-height: 36vh;
-    overflow-y: auto;
+    overflow: visible;
   }
 
-  .ui-btn,
-  .ui-select {
+  .ui-btn {
     height: 30px;
     padding: 0 8px;
     font-size: 11px;

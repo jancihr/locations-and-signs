@@ -12,9 +12,14 @@
     );
   }
 
-  function formatOptionLabel(text) {
-    if (!isTouchDevice()) return text;
-    return text.replace(/\s*\[[^\]]+\]\s*$/, "");
+  function stripShortcutTag(text) {
+    return (text || "").replace(/\s*\[[^\]]+\]\s*$/, "");
+  }
+
+  function shortOptionLabel(text) {
+    const clean = stripShortcutTag(text);
+    const idx = clean.indexOf(": ");
+    return idx >= 0 ? clean.slice(idx + 2) : clean;
   }
 
   function applyTouchDeviceClass() {
@@ -59,7 +64,7 @@
     isMenuVisible: false,
     isAutoPlaying: false,
     isMelodyPlaying: false,
-    melodyMenuOpen: false,
+    openDropdown: null, // "melody" | "instrument" | "scale" | "text" | "font" | "color" | "theme" | "origin" | null
     activeMelodyKey: "joy",
     helpVisible: false,
     activeColors: SAL.REGIONS.map((r) => r.color),
@@ -384,27 +389,7 @@
     dom.regionsRow.classList.toggle("hidden", !state.isMenuVisible);
 
     dom.autoplayBtn.classList.toggle("is-active", state.isAutoPlaying);
-    if (dom.melodyBtn) {
-      dom.melodyBtn.classList.toggle("is-active", state.isMelodyPlaying);
-      dom.melodyBtn.setAttribute("aria-expanded", String(state.melodyMenuOpen));
-      const lbl = dom.melodyBtn.querySelector(".btn-label");
-      if (lbl) {
-        if (state.isMelodyPlaying && SAL.MELODIES[state.activeMelodyKey]) {
-          lbl.textContent = `♪ ${SAL.MELODIES[state.activeMelodyKey].name[state.lang]}`;
-        } else {
-          lbl.textContent = `${t("melodyPrefix")}: ${t("melodyOff")}`;
-        }
-      }
-    }
-    if (dom.melodyMenu) {
-      dom.melodyMenu.classList.toggle("hidden", !state.melodyMenuOpen);
-      const activeVal = state.isMelodyPlaying ? state.activeMelodyKey : "";
-      dom.melodyMenu.querySelectorAll(".melody-item").forEach((item) => {
-        const selected = item.dataset.melody === activeVal;
-        item.classList.toggle("is-selected", selected);
-        item.setAttribute("aria-selected", String(selected));
-      });
-    }
+    syncAllDropdowns();
     dom.soundBtn.classList.toggle("is-active", SAL.Audio.isEnabled());
     dom.infoBtn.classList.toggle("is-active", state.helpVisible);
     dom.fadeBtn.classList.toggle("is-active", state.fadeOlder);
@@ -422,14 +407,7 @@
       pauseLabel.textContent = anyFrozen && !anyMoving ? t("resume") : t("pause");
     }
 
-    dom.colorSelect.value = state.colorMode;
-    dom.originSelect.value = state.originMode;
-    dom.fontSelect.value = state.fontFamily;
-    dom.themeSelect.value = state.theme;
-    dom.textModeSelect.value = state.textMode;
     dom.customTextInput.classList.toggle("hidden", state.textMode !== "custom");
-    dom.instrumentSelect.value = state.instrument;
-    dom.scaleSelect.value = state.scale;
     if (document.activeElement !== dom.speedSlider) {
       dom.speedSlider.value = String(state.speedSlider);
     }
@@ -494,42 +472,8 @@
     dom.volumeLabel.textContent = t("volume");
     dom.customTextInput.placeholder = t("customPlaceholder");
 
-    // Text mode, instrument & scale dropdown options (strip [K] tags on touch devices)
-    dom.textModeSelect.options[0].textContent = formatOptionLabel(t("textRandom"));
-    dom.textModeSelect.options[1].textContent = formatOptionLabel(t("textTitle"));
-    dom.textModeSelect.options[2].textContent = formatOptionLabel(t("textPeace"));
-    dom.textModeSelect.options[3].textContent = formatOptionLabel(t("textCustom"));
-
-    dom.instrumentSelect.options[0].textContent = formatOptionLabel(t("instEthereal"));
-    dom.instrumentSelect.options[1].textContent = formatOptionLabel(t("instKalimba"));
-    dom.instrumentSelect.options[2].textContent = formatOptionLabel(t("instHarp"));
-    dom.instrumentSelect.options[3].textContent = formatOptionLabel(t("instPad"));
-
-    dom.scaleSelect.options[0].textContent = formatOptionLabel(t("scaleMajor"));
-    dom.scaleSelect.options[1].textContent = formatOptionLabel(t("scalePentatonic"));
-    dom.scaleSelect.options[2].textContent = formatOptionLabel(t("scaleMinor"));
-
-    // Custom upward Melody menu items (compact titles without repeated prefix/shortcut)
-    renderMelodyMenu();
-
-    // Select option labels
-    dom.colorSelect.options[0].textContent = formatOptionLabel(t("colorPredefined"));
-    dom.colorSelect.options[1].textContent = formatOptionLabel(t("colorRandom"));
-    dom.colorSelect.options[2].textContent = formatOptionLabel(t("colorBlue"));
-
-    dom.originSelect.options[0].textContent = formatOptionLabel(t("originCenter"));
-    dom.originSelect.options[1].textContent = formatOptionLabel(t("originPredefined"));
-    dom.originSelect.options[2].textContent = formatOptionLabel(t("originRandom"));
-
-    dom.fontSelect.options[0].textContent = formatOptionLabel(t("fontSans"));
-    dom.fontSelect.options[1].textContent = formatOptionLabel(t("fontSerif"));
-    dom.fontSelect.options[2].textContent = formatOptionLabel(t("fontMono"));
-    dom.fontSelect.options[3].textContent = formatOptionLabel(t("fontCursive"));
-    dom.fontSelect.options[4].textContent = formatOptionLabel(t("fontFantasy"));
-
-    dom.themeSelect.options[0].textContent = formatOptionLabel(t("themeLight"));
-    dom.themeSelect.options[1].textContent = formatOptionLabel(t("themeCream"));
-    dom.themeSelect.options[2].textContent = formatOptionLabel(t("themeDark"));
+    // Re-render all 8 unified upward custom dropdowns
+    renderAllDropdownMenus();
 
     // Overlay buttons
     dom.regionButtons[12].querySelector(".btn-label").textContent = t("borders");
@@ -561,14 +505,14 @@
       dom.fullscreenBtn.title = tips.fullscreen;
       dom.langBtn.title = tips.lang;
 
-      dom.textModeSelect.title = tips.textModeSelect;
+      dom.textModeBtn.title = tips.textModeSelect;
       dom.customTextInput.title = tips.customTextInput;
-      dom.instrumentSelect.title = tips.instrumentSelect;
-      dom.scaleSelect.title = tips.scaleSelect;
-      dom.colorSelect.title = tips.colorSelect;
-      dom.originSelect.title = tips.originSelect;
-      dom.fontSelect.title = tips.fontSelect;
-      dom.themeSelect.title = tips.themeSelect;
+      dom.instrumentBtn.title = tips.instrumentSelect;
+      dom.scaleBtn.title = tips.scaleSelect;
+      dom.colorBtn.title = tips.colorSelect;
+      dom.originBtn.title = tips.originSelect;
+      dom.fontBtn.title = tips.fontSelect;
+      dom.themeBtn.title = tips.themeSelect;
 
       if (dom.volumeGroup) dom.volumeGroup.title = tips.volumeSlider;
       dom.volumeSlider.title = tips.volumeSlider;
@@ -595,62 +539,307 @@
     syncToolbarStates();
   }
 
-  function renderMelodyMenu() {
-    if (!dom.melodyMenu) return;
-    dom.melodyMenu.innerHTML = "";
-    const activeVal = state.isMelodyPlaying ? state.activeMelodyKey : "";
-
-    const items = [
-      { key: "", label: t("melodyOff") },
-      ...SAL.MELODY_KEYS.map((key) => ({
-        key,
-        label: SAL.MELODIES[key].name[state.lang],
-      })),
+  // --- Unified Custom Upward Dropdowns (8 controls) ---
+  function getDropdownSpecs() {
+    return [
+      {
+        id: "melody",
+        wrap: dom.melodyDropdown,
+        btn: dom.melodyBtn,
+        menu: dom.melodyMenu,
+        value: state.isMelodyPlaying ? state.activeMelodyKey : "",
+        isActive: state.isMelodyPlaying,
+        buttonLabel:
+          state.isMelodyPlaying && SAL.MELODIES[state.activeMelodyKey]
+            ? `♪ ${SAL.MELODIES[state.activeMelodyKey].name[state.lang]}`
+            : `${t("melodyPrefix")}: ${t("melodyOff")}`,
+        items: [
+          { value: "", label: t("melodyOff") },
+          ...SAL.MELODY_KEYS.map((key) => ({
+            value: key,
+            label: SAL.MELODIES[key].name[state.lang],
+            badge: "♪",
+          })),
+        ],
+        onSelect: (val) => selectMelody(val),
+      },
+      {
+        id: "instrument",
+        wrap: dom.instrumentDropdown,
+        btn: dom.instrumentBtn,
+        menu: dom.instrumentMenu,
+        value: state.instrument,
+        isActive: false,
+        buttonLabel: stripShortcutTag(
+          t(
+            {
+              ethereal: "instEthereal",
+              kalimba: "instKalimba",
+              harp: "instHarp",
+              pad: "instPad",
+            }[state.instrument] || "instEthereal",
+          ),
+        ),
+        items: [
+          { value: "ethereal", label: shortOptionLabel(t("instEthereal")) },
+          { value: "kalimba", label: shortOptionLabel(t("instKalimba")) },
+          { value: "harp", label: shortOptionLabel(t("instHarp")) },
+          { value: "pad", label: shortOptionLabel(t("instPad")) },
+        ],
+        onSelect: (val) => setInstrument(val),
+      },
+      {
+        id: "scale",
+        wrap: dom.scaleDropdown,
+        btn: dom.scaleBtn,
+        menu: dom.scaleMenu,
+        value: state.scale,
+        isActive: false,
+        buttonLabel: stripShortcutTag(
+          t(
+            {
+              major: "scaleMajor",
+              pentatonic: "scalePentatonic",
+              minor: "scaleMinor",
+            }[state.scale] || "scaleMajor",
+          ),
+        ),
+        items: [
+          { value: "major", label: shortOptionLabel(t("scaleMajor")) },
+          { value: "pentatonic", label: shortOptionLabel(t("scalePentatonic")) },
+          { value: "minor", label: shortOptionLabel(t("scaleMinor")) },
+        ],
+        onSelect: (val) => setScale(val),
+      },
+      {
+        id: "text",
+        wrap: dom.textModeDropdown,
+        btn: dom.textModeBtn,
+        menu: dom.textModeMenu,
+        value: state.textMode,
+        isActive: false,
+        buttonLabel: stripShortcutTag(
+          t(
+            {
+              random: "textRandom",
+              title: "textTitle",
+              peace: "textPeace",
+              custom: "textCustom",
+            }[state.textMode] || "textRandom",
+          ),
+        ),
+        items: [
+          { value: "random", label: shortOptionLabel(t("textRandom")) },
+          { value: "title", label: shortOptionLabel(t("textTitle")) },
+          { value: "peace", label: shortOptionLabel(t("textPeace")) },
+          { value: "custom", label: shortOptionLabel(t("textCustom")) },
+        ],
+        onSelect: (val) => setTextMode(val),
+      },
+      {
+        id: "font",
+        wrap: dom.fontDropdown,
+        btn: dom.fontBtn,
+        menu: dom.fontMenu,
+        value: state.fontFamily,
+        isActive: false,
+        buttonLabel: stripShortcutTag(
+          t(
+            {
+              "sans-serif": "fontSans",
+              serif: "fontSerif",
+              monospace: "fontMono",
+              cursive: "fontCursive",
+              fantasy: "fontFantasy",
+            }[state.fontFamily] || "fontSans",
+          ),
+        ),
+        items: [
+          {
+            value: "sans-serif",
+            label: shortOptionLabel(t("fontSans")),
+            fontFamily: '"Noto Sans", Arial, sans-serif',
+          },
+          {
+            value: "serif",
+            label: shortOptionLabel(t("fontSerif")),
+            fontFamily: '"Noto Serif", Georgia, serif',
+          },
+          {
+            value: "monospace",
+            label: shortOptionLabel(t("fontMono")),
+            fontFamily: "Menlo, Consolas, monospace",
+          },
+          {
+            value: "cursive",
+            label: shortOptionLabel(t("fontCursive")),
+            fontFamily: "cursive",
+          },
+          {
+            value: "fantasy",
+            label: shortOptionLabel(t("fontFantasy")),
+            fontFamily: "fantasy",
+          },
+        ],
+        onSelect: (val) => setFontFamily(val),
+      },
+      {
+        id: "color",
+        wrap: dom.colorDropdown,
+        btn: dom.colorBtn,
+        menu: dom.colorMenu,
+        value: state.colorMode,
+        isActive: false,
+        buttonLabel: stripShortcutTag(
+          t(
+            {
+              predefined: "colorPredefined",
+              random: "colorRandom",
+              blue: "colorBlue",
+            }[state.colorMode] || "colorPredefined",
+          ),
+        ),
+        items: [
+          { value: "predefined", label: shortOptionLabel(t("colorPredefined")) },
+          { value: "random", label: shortOptionLabel(t("colorRandom")) },
+          { value: "blue", label: shortOptionLabel(t("colorBlue")) },
+        ],
+        onSelect: (val) => setColorMode(val),
+      },
+      {
+        id: "theme",
+        wrap: dom.themeDropdown,
+        btn: dom.themeBtn,
+        menu: dom.themeMenu,
+        value: state.theme,
+        isActive: false,
+        buttonLabel: stripShortcutTag(
+          t(
+            {
+              light: "themeLight",
+              cream: "themeCream",
+              dark: "themeDark",
+            }[state.theme] || "themeDark",
+          ),
+        ),
+        items: [
+          { value: "light", label: shortOptionLabel(t("themeLight")) },
+          { value: "cream", label: shortOptionLabel(t("themeCream")) },
+          { value: "dark", label: shortOptionLabel(t("themeDark")) },
+        ],
+        onSelect: (val) => setTheme(val),
+      },
+      {
+        id: "origin",
+        wrap: dom.originDropdown,
+        btn: dom.originBtn,
+        menu: dom.originMenu,
+        value: state.originMode,
+        isActive: false,
+        buttonLabel: stripShortcutTag(
+          t(
+            {
+              center: "originCenter",
+              predefined: "originPredefined",
+              random: "originRandom",
+            }[state.originMode] || "originPredefined",
+          ),
+        ),
+        items: [
+          { value: "center", label: shortOptionLabel(t("originCenter")) },
+          { value: "predefined", label: shortOptionLabel(t("originPredefined")) },
+          { value: "random", label: shortOptionLabel(t("originRandom")) },
+        ],
+        onSelect: (val) => setOriginMode(val),
+      },
     ];
+  }
 
-    for (const item of items) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "melody-item";
-      btn.setAttribute("role", "option");
-      btn.dataset.melody = item.key;
-      const isSelected = item.key === activeVal;
-      if (isSelected) btn.classList.add("is-selected");
-      btn.setAttribute("aria-selected", String(isSelected));
-
-      const nameSpan = document.createElement("span");
-      nameSpan.textContent = item.label;
-      btn.appendChild(nameSpan);
-
-      if (item.key && isSelected) {
-        const noteSpan = document.createElement("span");
-        noteSpan.textContent = "♪";
-        btn.appendChild(noteSpan);
-      }
-
-      btn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        closeMelodyMenu();
-        selectMelody(item.key);
-      });
-      dom.melodyMenu.appendChild(btn);
+  function clampDropdownMenu(menu) {
+    if (!menu) return;
+    menu.style.marginLeft = "0px";
+    const rect = menu.getBoundingClientRect();
+    const pad = 8;
+    if (rect.left < pad) {
+      menu.style.marginLeft = `${Math.ceil(pad - rect.left)}px`;
+    } else if (rect.right > window.innerWidth - pad) {
+      menu.style.marginLeft = `${Math.floor(window.innerWidth - pad - rect.right)}px`;
     }
   }
 
-  function toggleMelodyMenu(forceState = null) {
-    state.melodyMenuOpen =
-      forceState !== null ? Boolean(forceState) : !state.melodyMenuOpen;
-    if (state.melodyMenuOpen) {
-      renderMelodyMenu();
+  function renderAllDropdownMenus() {
+    for (const spec of getDropdownSpecs()) {
+      if (!spec.menu) continue;
+      spec.menu.innerHTML = "";
+      for (const item of spec.items) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "ui-dropdown-item";
+        btn.setAttribute("role", "option");
+        btn.dataset.value = item.value;
+        if (item.fontFamily) btn.style.fontFamily = item.fontFamily;
+
+        const isSelected = item.value === spec.value;
+        btn.classList.toggle("is-selected", isSelected);
+        btn.setAttribute("aria-selected", String(isSelected));
+
+        const nameSpan = document.createElement("span");
+        nameSpan.textContent = item.label;
+        btn.appendChild(nameSpan);
+
+        if (isSelected) {
+          const checkSpan = document.createElement("span");
+          checkSpan.textContent = item.badge || "✓";
+          btn.appendChild(checkSpan);
+        }
+
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          closeAllDropdowns();
+          spec.onSelect(item.value);
+        });
+        spec.menu.appendChild(btn);
+      }
+    }
+  }
+
+  function syncAllDropdowns() {
+    for (const spec of getDropdownSpecs()) {
+      const isOpen = state.openDropdown === spec.id;
+      if (spec.btn) {
+        spec.btn.classList.toggle("is-active", spec.isActive || isOpen);
+        spec.btn.setAttribute("aria-expanded", String(isOpen));
+        const lbl = spec.btn.querySelector(".btn-label");
+        if (lbl) lbl.textContent = spec.buttonLabel;
+      }
+      if (spec.menu) {
+        spec.menu.classList.toggle("hidden", !isOpen);
+        if (isOpen) {
+          clampDropdownMenu(spec.menu);
+        }
+        spec.menu.querySelectorAll(".ui-dropdown-item").forEach((el) => {
+          const selected = el.dataset.value === spec.value;
+          el.classList.toggle("is-selected", selected);
+          el.setAttribute("aria-selected", String(selected));
+        });
+      }
+    }
+  }
+
+  function toggleDropdown(id) {
+    state.openDropdown = state.openDropdown === id ? null : id;
+    if (state.openDropdown) {
+      renderAllDropdownMenus();
     }
     syncToolbarStates();
     resetIdleTimer();
   }
 
-  function closeMelodyMenu() {
-    if (!state.melodyMenuOpen) return;
-    state.melodyMenuOpen = false;
+  function closeAllDropdowns() {
+    if (!state.openDropdown) return;
+    state.openDropdown = null;
     syncToolbarStates();
+    resetIdleTimer();
   }
 
   function renderHelpModalContent() {
@@ -990,7 +1179,7 @@
   // --- Controls & Modes ---
   function toggleMenu() {
     state.isMenuVisible = !state.isMenuVisible;
-    if (!state.isMenuVisible) state.melodyMenuOpen = false;
+    if (!state.isMenuVisible) state.openDropdown = null;
     document.body.classList.remove("ui-idle", "kiosk-idle");
     resetIdleTimer();
     syncToolbarStates();
@@ -1002,11 +1191,11 @@
       idleTimer = null;
     }
     document.body.classList.remove("ui-idle", "kiosk-idle");
-    if (!state.helpVisible && !state.melodyMenuOpen) {
+    if (!state.helpVisible && !state.openDropdown) {
       idleTimer = setTimeout(() => {
         if (
           state.helpVisible ||
-          state.melodyMenuOpen ||
+          state.openDropdown ||
           document.activeElement === dom.customTextInput
         ) {
           return;
@@ -1648,17 +1837,29 @@
       toggleAutoplay(false);
       showToast(state.isAutoPlaying ? t("toastAutoOn") : t("toastAutoOff"));
     });
-    dom.melodyBtn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      toggleMelodyMenu();
+
+    // Unified upward custom dropdown triggers
+    const dropdownTriggerMap = [
+      ["melody", dom.melodyBtn],
+      ["instrument", dom.instrumentBtn],
+      ["scale", dom.scaleBtn],
+      ["text", dom.textModeBtn],
+      ["font", dom.fontBtn],
+      ["color", dom.colorBtn],
+      ["theme", dom.themeBtn],
+      ["origin", dom.originBtn],
+    ];
+    dropdownTriggerMap.forEach(([id, btn]) => {
+      if (!btn) return;
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        toggleDropdown(id);
+      });
     });
+
     document.addEventListener("click", (e) => {
-      if (
-        state.melodyMenuOpen &&
-        dom.melodyDropdown &&
-        !dom.melodyDropdown.contains(e.target)
-      ) {
-        closeMelodyMenu();
+      if (state.openDropdown && !e.target.closest(".ui-dropdown")) {
+        closeAllDropdowns();
       }
     });
     dom.soundBtn.addEventListener("click", () => toggleSound(true));
@@ -1691,8 +1892,7 @@
       }
     });
 
-    // Selects
-    dom.textModeSelect.addEventListener("change", (e) => setTextMode(e.target.value));
+    // Custom text input
     dom.customTextInput.addEventListener("input", (e) => {
       state.customText = e.target.value;
       if (customTextTimer) clearTimeout(customTextTimer);
@@ -1713,14 +1913,6 @@
         dom.customTextInput.blur();
       }
     });
-    dom.instrumentSelect.addEventListener("change", (e) =>
-      setInstrument(e.target.value),
-    );
-    dom.scaleSelect.addEventListener("change", (e) => setScale(e.target.value));
-    dom.colorSelect.addEventListener("change", (e) => setColorMode(e.target.value));
-    dom.originSelect.addEventListener("change", (e) => setOriginMode(e.target.value));
-    dom.fontSelect.addEventListener("change", (e) => setFontFamily(e.target.value));
-    dom.themeSelect.addEventListener("change", (e) => setTheme(e.target.value));
 
     // Sliders (fixed base-10 parsing + live input & change listeners)
     dom.volumeSlider.addEventListener("input", (e) =>
@@ -1760,8 +1952,8 @@
     // Global Keyboard Shortcuts (case-insensitive)
     window.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
-        if (state.melodyMenuOpen) {
-          closeMelodyMenu();
+        if (state.openDropdown) {
+          closeAllDropdowns();
           e.preventDefault();
           return;
         }
@@ -2014,14 +2206,34 @@
     dom.fullscreenBtn = document.getElementById("fullscreen-btn");
     dom.langBtn = document.getElementById("lang-btn");
 
-    dom.textModeSelect = document.getElementById("text-mode-select");
+    dom.textModeDropdown = document.getElementById("text-mode-dropdown");
+    dom.textModeBtn = document.getElementById("text-mode-btn");
+    dom.textModeMenu = document.getElementById("text-mode-menu");
     dom.customTextInput = document.getElementById("custom-text-input");
-    dom.instrumentSelect = document.getElementById("instrument-select");
-    dom.scaleSelect = document.getElementById("scale-select");
-    dom.colorSelect = document.getElementById("color-mode-select");
-    dom.originSelect = document.getElementById("origin-mode-select");
-    dom.fontSelect = document.getElementById("font-family-select");
-    dom.themeSelect = document.getElementById("theme-select");
+
+    dom.instrumentDropdown = document.getElementById("instrument-dropdown");
+    dom.instrumentBtn = document.getElementById("instrument-btn");
+    dom.instrumentMenu = document.getElementById("instrument-menu");
+
+    dom.scaleDropdown = document.getElementById("scale-dropdown");
+    dom.scaleBtn = document.getElementById("scale-btn");
+    dom.scaleMenu = document.getElementById("scale-menu");
+
+    dom.colorDropdown = document.getElementById("color-mode-dropdown");
+    dom.colorBtn = document.getElementById("color-mode-btn");
+    dom.colorMenu = document.getElementById("color-mode-menu");
+
+    dom.originDropdown = document.getElementById("origin-mode-dropdown");
+    dom.originBtn = document.getElementById("origin-mode-btn");
+    dom.originMenu = document.getElementById("origin-mode-menu");
+
+    dom.fontDropdown = document.getElementById("font-family-dropdown");
+    dom.fontBtn = document.getElementById("font-family-btn");
+    dom.fontMenu = document.getElementById("font-family-menu");
+
+    dom.themeDropdown = document.getElementById("theme-dropdown");
+    dom.themeBtn = document.getElementById("theme-btn");
+    dom.themeMenu = document.getElementById("theme-menu");
 
     dom.volumeGroup = document.getElementById("volume-group");
     dom.volumeSlider = document.getElementById("volume-slider");
