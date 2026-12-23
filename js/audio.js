@@ -15,7 +15,13 @@
   let convolver = null;
   let streamDest = null;
   let streamKeepAlive = null;
+  let iosSilentAudio = null;
+  let iosUnlocked = false;
   let enabled = false;
+
+  // Minimal valid silent PCM WAV to switch iOS Safari out of ambient/silent-switch mute
+  const SILENT_WAV_URI =
+    "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
 
   let masterVolume = 0.8; // 0..1
   let currentInstrument = "ethereal"; // "ethereal" | "kalimba" | "harp" | "pad"
@@ -56,15 +62,21 @@
       dryGain = audioCtx.createGain();
       dryGain.gain.setValueAtTime(0.8, audioCtx.currentTime);
 
-      wetGain = audioCtx.createGain();
-      wetGain.gain.setValueAtTime(0.26, audioCtx.currentTime);
-
-      convolver = audioCtx.createConvolver();
-      convolver.buffer = createReverbImpulse(audioCtx, 1.35, 2.6);
-
       dryGain.connect(compressor);
-      convolver.connect(wetGain);
-      wetGain.connect(compressor);
+
+      // Wrap convolver reverb in try/catch for older/restricted mobile WebKit builds
+      try {
+        wetGain = audioCtx.createGain();
+        wetGain.gain.setValueAtTime(0.26, audioCtx.currentTime);
+        convolver = audioCtx.createConvolver();
+        convolver.buffer = createReverbImpulse(audioCtx, 1.35, 2.6);
+        convolver.connect(wetGain);
+        wetGain.connect(compressor);
+      } catch (_) {
+        convolver = null;
+        wetGain = null;
+      }
+
       compressor.connect(masterGain);
       masterGain.connect(audioCtx.destination);
     }
@@ -72,11 +84,53 @@
   }
 
   function unlock() {
+    // 1. iOS 17+ AudioSession API: route Web Audio through Playback channel (ignores mute switch)
+    try {
+      if (navigator.audioSession && navigator.audioSession.type !== "playback") {
+        navigator.audioSession.type = "playback";
+      }
+    } catch (_) {}
+
+    // 2. iOS Safari fallback: play a tiny silent HTML5 <audio> on user gesture to engage Playback channel
+    if (!iosUnlocked) {
+      try {
+        if (!iosSilentAudio) {
+          iosSilentAudio = new Audio(SILENT_WAV_URI);
+          iosSilentAudio.setAttribute("playsinline", "");
+          iosSilentAudio.muted = false;
+        }
+        const p = iosSilentAudio.play();
+        if (p && typeof p.then === "function") {
+          p.then(() => {
+            iosUnlocked = true;
+          }).catch(() => {});
+        } else {
+          iosUnlocked = true;
+        }
+      } catch (_) {}
+    }
+
+    // 3. Create / resume Web AudioContext (handles both "suspended" and iOS "interrupted" states)
     const ctx = ensureContext();
     if (!ctx) return false;
-    if (ctx.state === "suspended") {
-      ctx.resume().catch(() => {});
+    if (ctx.state !== "running") {
+      try {
+        const resumePromise = ctx.resume();
+        if (resumePromise && typeof resumePromise.catch === "function") {
+          resumePromise.catch(() => {});
+        }
+      } catch (_) {}
     }
+
+    // 4. Play a 1-sample silent buffer directly inside the gesture (classic iOS WebKit unlock)
+    try {
+      const buf = ctx.createBuffer(1, 1, 22050);
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(ctx.destination);
+      src.start(0);
+    } catch (_) {}
+
     return ctx.state === "running";
   }
 
@@ -234,7 +288,9 @@
     }
 
     outputNode.connect(dryGain);
-    outputNode.connect(convolver);
+    if (convolver) {
+      outputNode.connect(convolver);
+    }
 
     oscs.forEach((osc) => osc.start(now));
 

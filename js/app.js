@@ -5,6 +5,22 @@
 (function (global) {
   const SAL = (global.SAL = global.SAL || {});
 
+  function isTouchDevice() {
+    return Boolean(
+      window.matchMedia &&
+        window.matchMedia("(hover: none), (pointer: coarse)").matches,
+    );
+  }
+
+  function formatOptionLabel(text) {
+    if (!isTouchDevice()) return text;
+    return text.replace(/\s*\[[^\]]+\]\s*$/, "");
+  }
+
+  function applyTouchDeviceClass() {
+    document.body.classList.toggle("touch-device", isTouchDevice());
+  }
+
   function detectInitialLang() {
     try {
       const saved = localStorage.getItem("sal_lang");
@@ -428,48 +444,52 @@
     dom.volumeLabel.textContent = t("volume");
     dom.customTextInput.placeholder = t("customPlaceholder");
 
-    // Text mode, instrument & scale dropdown options
-    dom.textModeSelect.options[0].textContent = t("textRandom");
-    dom.textModeSelect.options[1].textContent = t("textTitle");
-    dom.textModeSelect.options[2].textContent = t("textPeace");
-    dom.textModeSelect.options[3].textContent = t("textCustom");
+    // Text mode, instrument & scale dropdown options (strip [K] tags on touch devices)
+    dom.textModeSelect.options[0].textContent = formatOptionLabel(t("textRandom"));
+    dom.textModeSelect.options[1].textContent = formatOptionLabel(t("textTitle"));
+    dom.textModeSelect.options[2].textContent = formatOptionLabel(t("textPeace"));
+    dom.textModeSelect.options[3].textContent = formatOptionLabel(t("textCustom"));
 
-    dom.instrumentSelect.options[0].textContent = t("instEthereal");
-    dom.instrumentSelect.options[1].textContent = t("instKalimba");
-    dom.instrumentSelect.options[2].textContent = t("instHarp");
-    dom.instrumentSelect.options[3].textContent = t("instPad");
+    dom.instrumentSelect.options[0].textContent = formatOptionLabel(t("instEthereal"));
+    dom.instrumentSelect.options[1].textContent = formatOptionLabel(t("instKalimba"));
+    dom.instrumentSelect.options[2].textContent = formatOptionLabel(t("instHarp"));
+    dom.instrumentSelect.options[3].textContent = formatOptionLabel(t("instPad"));
 
-    dom.scaleSelect.options[0].textContent = t("scaleMajor");
-    dom.scaleSelect.options[1].textContent = t("scalePentatonic");
-    dom.scaleSelect.options[2].textContent = t("scaleMinor");
+    dom.scaleSelect.options[0].textContent = formatOptionLabel(t("scaleMajor"));
+    dom.scaleSelect.options[1].textContent = formatOptionLabel(t("scalePentatonic"));
+    dom.scaleSelect.options[2].textContent = formatOptionLabel(t("scaleMinor"));
 
     // Melody dropdown options
-    dom.melodySelect.options[0].textContent = `${t("melodyPrefix")}: ${t("melodyOff")} [J]`;
+    dom.melodySelect.options[0].textContent = formatOptionLabel(
+      `${t("melodyPrefix")}: ${t("melodyOff")} [J]`,
+    );
     SAL.MELODY_KEYS.forEach((key, idx) => {
       const opt = dom.melodySelect.options[idx + 1];
       if (opt && SAL.MELODIES[key]) {
-        opt.textContent = `${t("melodyPrefix")}: ${SAL.MELODIES[key].name[state.lang]} [J]`;
+        opt.textContent = formatOptionLabel(
+          `${t("melodyPrefix")}: ${SAL.MELODIES[key].name[state.lang]} [J]`,
+        );
       }
     });
 
     // Select option labels
-    dom.colorSelect.options[0].textContent = t("colorPredefined");
-    dom.colorSelect.options[1].textContent = t("colorRandom");
-    dom.colorSelect.options[2].textContent = t("colorBlue");
+    dom.colorSelect.options[0].textContent = formatOptionLabel(t("colorPredefined"));
+    dom.colorSelect.options[1].textContent = formatOptionLabel(t("colorRandom"));
+    dom.colorSelect.options[2].textContent = formatOptionLabel(t("colorBlue"));
 
-    dom.originSelect.options[0].textContent = t("originCenter");
-    dom.originSelect.options[1].textContent = t("originPredefined");
-    dom.originSelect.options[2].textContent = t("originRandom");
+    dom.originSelect.options[0].textContent = formatOptionLabel(t("originCenter"));
+    dom.originSelect.options[1].textContent = formatOptionLabel(t("originPredefined"));
+    dom.originSelect.options[2].textContent = formatOptionLabel(t("originRandom"));
 
-    dom.fontSelect.options[0].textContent = t("fontSans");
-    dom.fontSelect.options[1].textContent = t("fontSerif");
-    dom.fontSelect.options[2].textContent = t("fontMono");
-    dom.fontSelect.options[3].textContent = t("fontCursive");
-    dom.fontSelect.options[4].textContent = t("fontFantasy");
+    dom.fontSelect.options[0].textContent = formatOptionLabel(t("fontSans"));
+    dom.fontSelect.options[1].textContent = formatOptionLabel(t("fontSerif"));
+    dom.fontSelect.options[2].textContent = formatOptionLabel(t("fontMono"));
+    dom.fontSelect.options[3].textContent = formatOptionLabel(t("fontCursive"));
+    dom.fontSelect.options[4].textContent = formatOptionLabel(t("fontFantasy"));
 
-    dom.themeSelect.options[0].textContent = t("themeLight");
-    dom.themeSelect.options[1].textContent = t("themeCream");
-    dom.themeSelect.options[2].textContent = t("themeDark");
+    dom.themeSelect.options[0].textContent = formatOptionLabel(t("themeLight"));
+    dom.themeSelect.options[1].textContent = formatOptionLabel(t("themeCream"));
+    dom.themeSelect.options[2].textContent = formatOptionLabel(t("themeDark"));
 
     // Overlay buttons
     dom.regionButtons[12].querySelector(".btn-label").textContent = t("borders");
@@ -1442,12 +1462,20 @@
 
   // --- Event Binding ---
   function bindEvents() {
-    // Unlock audio on first pointer or keyboard gesture
-    const unlockOnce = () => {
+    // Unlock audio on user gesture — iOS Safari specifically requires touchend / click
+    const unlockAudioOnGesture = () => {
       if (SAL.Audio.isEnabled()) SAL.Audio.unlock();
     };
-    window.addEventListener("pointerdown", unlockOnce, { passive: true });
-    window.addEventListener("keydown", unlockOnce, { passive: true });
+    window.addEventListener("touchstart", unlockAudioOnGesture, { passive: true, capture: true });
+    window.addEventListener("touchend", unlockAudioOnGesture, { passive: true, capture: true });
+    window.addEventListener("pointerdown", unlockAudioOnGesture, { passive: true, capture: true });
+    window.addEventListener("click", unlockAudioOnGesture, { passive: true, capture: true });
+    window.addEventListener("keydown", unlockAudioOnGesture, { passive: true });
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible" && SAL.Audio.isEnabled()) {
+        SAL.Audio.unlock();
+      }
+    });
 
     // SVG map regions (delegated click + hover card)
     dom.mapSvg.addEventListener("click", (e) => {
@@ -1911,6 +1939,7 @@
 
   async function init() {
     cacheDom();
+    applyTouchDeviceClass();
     applyTheme();
     updateRegionColorsPalette(true);
     SAL.Renderer.initCanvases();

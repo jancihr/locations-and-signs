@@ -621,6 +621,23 @@ body.kiosk-idle #script-card {
   transform: translate(-50%, 0);
 }
 
+/* Hide keyboard shortcuts on touch phones & tablets (iPhone, iPad, Android) */
+body.touch-device .kbd,
+body.touch-device .ui-btn .kbd,
+body.touch-device .region-btn .kbd,
+body.touch-device .slider-group .kbd {
+  display: none !important;
+}
+
+@media (hover: none), (pointer: coarse) {
+  .kbd,
+  .ui-btn .kbd,
+  .region-btn .kbd,
+  .slider-group .kbd {
+    display: none !important;
+  }
+}
+
 /* Mobile / Small Screens */
 @media (max-width: 720px) {
   #top-hud {
@@ -644,7 +661,7 @@ body.kiosk-idle #script-card {
   }
 
   .dock-row {
-    padding: 6px;
+    padding: 4px 0;
     gap: 5px;
     max-height: 36vh;
     overflow-y: auto;
@@ -658,7 +675,8 @@ body.kiosk-idle #script-card {
   }
 
   .ui-btn .kbd,
-  .region-btn .kbd {
+  .region-btn .kbd,
+  .slider-group .kbd {
     display: none;
   }
 
