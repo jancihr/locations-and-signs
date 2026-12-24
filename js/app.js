@@ -50,7 +50,8 @@
     volume: 80, // 0..100
     instrument: "ethereal",
     scale: "major",
-    fadeOlder: true,
+    fadeSeconds: 15, // 1..20 seconds, 21 = off (value past 20)
+    lastFadeSeconds: 15,
     galleryMode: false,
     is3DMode: false,
     isMenuVisible: false,
@@ -127,6 +128,19 @@
     if (mult < 1) return `${mult.toFixed(2)}×`;
     if (mult < 10) return `${mult.toFixed(1)}×`;
     return `${Math.round(mult)}×`;
+  }
+
+  // Fade slider (1..20 = seconds to fade out, 21 = off)
+  function isFadeEnabled() {
+    return state.fadeSeconds >= 1 && state.fadeSeconds <= 20;
+  }
+
+  function getFadeDurationSec() {
+    return isFadeEnabled() ? state.fadeSeconds : Infinity;
+  }
+
+  function formatFadeSliderValue(val) {
+    return val > 20 ? t("fadeOffShort") : `${val}s`;
   }
 
   // Cylindrical globe max radius: horizontal distance wraps around zoomedDims.w,
@@ -393,7 +407,6 @@
     syncAllDropdowns();
     dom.soundBtn.classList.toggle("is-active", SAL.Audio.isEnabled());
     dom.infoBtn.classList.toggle("is-active", state.helpVisible);
-    dom.fadeBtn.classList.toggle("is-active", state.fadeOlder);
     dom.fullscreenBtn.classList.toggle("is-active", state.galleryMode);
     if (dom.mode3dBtn) {
       dom.mode3dBtn.classList.toggle("is-active", state.is3DMode);
@@ -421,9 +434,13 @@
     if (document.activeElement !== dom.volumeSlider) {
       dom.volumeSlider.value = String(state.volume);
     }
+    if (dom.fadeSlider && document.activeElement !== dom.fadeSlider) {
+      dom.fadeSlider.value = String(state.fadeSeconds);
+    }
     dom.fontVal.textContent = `${state.fontSize}px`;
     dom.speedVal.textContent = getSpeedMultiplierLabel();
     dom.volumeVal.textContent = `${state.volume}%`;
+    if (dom.fadeVal) dom.fadeVal.textContent = formatFadeSliderValue(state.fadeSeconds);
   }
 
   function applyTheme() {
@@ -450,7 +467,6 @@
       replant: dom.replantBtn,
       pause: dom.pauseBtn,
       save: dom.saveBtn,
-      fade: dom.fadeBtn,
       fullscreen: dom.fullscreenBtn,
     };
     for (const [key, btn] of Object.entries(mapLabels)) {
@@ -468,6 +484,7 @@
     dom.speedLabel.textContent = t("slow");
     dom.fontLabel.textContent = t("small");
     dom.volumeLabel.textContent = t("volume");
+    if (dom.fadeLabel) dom.fadeLabel.textContent = t("fade");
     dom.customTextInput.placeholder = t("customPlaceholder");
     if (dom.globeLoaderText) {
       dom.globeLoaderText.textContent = t("toast3dLoading");
@@ -502,7 +519,6 @@
       dom.replantBtn.title = tips.replant;
       dom.saveBtn.title = tips.save;
       dom.recordBtn.title = tips.record;
-      dom.fadeBtn.title = tips.fade;
       dom.fullscreenBtn.title = tips.fullscreen;
       dom.langBtn.title = tips.lang;
 
@@ -521,6 +537,8 @@
       dom.speedSlider.title = tips.speedSlider;
       if (dom.fontGroup) dom.fontGroup.title = tips.fontSlider;
       dom.fontSlider.title = tips.fontSlider;
+      if (dom.fadeGroup) dom.fadeGroup.title = tips.fade;
+      if (dom.fadeSlider) dom.fadeSlider.title = tips.fade;
 
       dom.regionButtons[12].title = tips.borders;
       dom.regionButtons[13].title = tips.regions;
@@ -1074,14 +1092,14 @@
       const r = state.regions[i];
       let needsRedraw = false;
 
-      // Gradual 15-second fading to full disappearance (opacity 1 -> 0)
+      // Gradual fading to full disappearance (opacity 1 -> 0) governed by fadeSeconds slider (1..20s, 21 = off)
       if (
-        state.fadeOlder &&
+        isFadeEnabled() &&
         i < 12 &&
         r.radius > 0 &&
         (r.phase === "shown" || (r.phase !== "hiding" && (r.zIndex < 21 || r.opacity < 1)))
       ) {
-        r.opacity = Math.max(0, r.opacity - dt / 15);
+        r.opacity = Math.max(0, r.opacity - dt / getFadeDurationSec());
         needsRedraw = true;
         if (r.opacity <= 0) {
           r.phase = "hidden";
@@ -1127,7 +1145,7 @@
               r.waves = [];
               r.phase = "shown";
               SAL.Audio.stopTone(i);
-              if (state.fadeOlder && i < 12) {
+              if (isFadeEnabled() && i < 12) {
                 anyActive = true;
               }
             } else {
@@ -1144,7 +1162,7 @@
               r.radius = r.maxRadius;
               r.phase = "shown";
               SAL.Audio.stopTone(i);
-              if (state.fadeOlder && i < 12) {
+              if (isFadeEnabled() && i < 12) {
                 anyActive = true;
               }
             } else {
@@ -1531,13 +1549,35 @@
     resetIdleTimer();
   }
 
+  function updateFadeSpeedFromSlider(rawVal) {
+    const parsed = parseInt(rawVal, 10);
+    if (Number.isNaN(parsed)) return;
+    const clamped = Math.max(1, Math.min(21, parsed));
+    state.fadeSeconds = clamped;
+    if (clamped <= 20) {
+      state.lastFadeSeconds = clamped;
+      ensureAnimationLoop();
+    }
+    if (dom.fadeVal) dom.fadeVal.textContent = formatFadeSliderValue(state.fadeSeconds);
+  }
+
   function toggleFadeOlder() {
-    state.fadeOlder = !state.fadeOlder;
-    if (state.fadeOlder) {
+    if (isFadeEnabled()) {
+      state.lastFadeSeconds = state.fadeSeconds;
+      state.fadeSeconds = 21;
+    } else {
+      state.fadeSeconds =
+        state.lastFadeSeconds >= 1 && state.lastFadeSeconds <= 20
+          ? state.lastFadeSeconds
+          : 15;
       ensureAnimationLoop();
     }
     syncToolbarStates();
-    showToast(state.fadeOlder ? t("toastFadeOn") : t("toastFadeOff"));
+    showToast(
+      isFadeEnabled()
+        ? `${t("fade")}: ${state.fadeSeconds}s`
+        : t("toastFadeOff"),
+    );
   }
 
   function setTextMode(mode) {
@@ -1638,17 +1678,7 @@
     }
     state.isAutoPlaying = !state.isAutoPlaying;
 
-    if (!state.isAutoPlaying) {
-      // Gently freeze active moving animations when stopping autorun
-      for (let i = 0; i < 12; i++) {
-        const r = state.regions[i];
-        if ((r.phase === "revealing" || r.phase === "hiding") && !r.frozen) {
-          r.frozen = true;
-          SAL.Audio.stopTone(i);
-          updateRegionPillStyle(i);
-        }
-      }
-    } else {
+    if (state.isAutoPlaying) {
       scheduleAutoPlayStep();
     }
     syncToolbarStates();
@@ -1657,16 +1687,18 @@
   function scheduleAutoPlayStep() {
     if (!state.isAutoPlaying) return;
 
-    const count = Math.floor(Math.pow(Math.random(), 0.55) * 4) + 1;
+    const count = Math.floor(Math.pow(Math.random(), 0.55) * 3) + 1;
     const picked = [];
     for (let k = 0; k < count; k++) {
       let totalWeight = 0;
       const weights = [];
       for (let i = 0; i < 12; i++) {
-        if (picked.includes(i)) {
+        const phase = state.regions[i].phase;
+        // Never interrupt a region mid-reveal or mid-collapse; only pick fully settled regions
+        if (picked.includes(i) || phase === "revealing" || phase === "hiding") {
           weights[i] = 0;
         } else {
-          weights[i] = state.regions[i].phase === "hidden" ? 3 : 7;
+          weights[i] = phase === "hidden" ? 5 : 4;
         }
         totalWeight += weights[i];
       }
@@ -1814,8 +1846,6 @@
     if (state.isMelodyPlaying) stopMelody();
     if (state.isAutoPlaying) {
       toggleAutoplay(false);
-      showToast(t("toastPaused"));
-      return;
     }
 
     const anyMoving = state.regions
@@ -2199,7 +2229,6 @@
         }
       });
     }
-    dom.fadeBtn.addEventListener("click", () => toggleFadeOlder());
     dom.fullscreenBtn.addEventListener("click", () => toggleFullscreen());
     dom.langBtn.addEventListener("click", () => toggleLang());
 
@@ -2258,6 +2287,14 @@
     dom.fontSlider.addEventListener("change", (e) =>
       updateFontSizeFromSlider(e.target.value, true),
     );
+    if (dom.fadeSlider) {
+      dom.fadeSlider.addEventListener("input", (e) =>
+        updateFadeSpeedFromSlider(e.target.value),
+      );
+      dom.fadeSlider.addEventListener("change", (e) =>
+        updateFadeSpeedFromSlider(e.target.value),
+      );
+    }
 
     // Region & Overlay pills
     dom.regionButtons.forEach((btn, idx) => {
@@ -2545,7 +2582,6 @@
     dom.recordDropdown = document.getElementById("record-dropdown");
     dom.recordBtn = document.getElementById("record-btn");
     dom.recordMenu = document.getElementById("record-menu");
-    dom.fadeBtn = document.getElementById("fade-btn");
     dom.fullscreenBtn = document.getElementById("fullscreen-btn");
     dom.langBtn = document.getElementById("lang-btn");
 
@@ -2592,6 +2628,11 @@
     dom.fontSlider = document.getElementById("font-slider");
     dom.fontLabel = document.getElementById("font-title-label");
     dom.fontVal = document.getElementById("font-val");
+
+    dom.fadeGroup = document.getElementById("fade-group");
+    dom.fadeSlider = document.getElementById("fade-slider");
+    dom.fadeLabel = document.getElementById("fade-title-label");
+    dom.fadeVal = document.getElementById("fade-val");
 
     dom.scriptCard = document.getElementById("script-card");
     dom.cardSwatch = document.getElementById("card-swatch");

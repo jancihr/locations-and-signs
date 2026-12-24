@@ -155,9 +155,12 @@
           </button>
           <div id="origin-mode-menu" class="ui-dropdown-menu hidden" role="listbox" aria-label="Origin Mode"></div>
         </div>
-        <button id="fade-btn" type="button" class="ui-btn">
-          <span class="btn-label">Fade Old</span><span class="kbd">E</span>
-        </button>
+        <label id="fade-group" class="slider-group">
+          <span id="fade-title-label">Fade</span>
+          <input type="range" id="fade-slider" min="1" max="21" step="1" value="15" />
+          <span id="fade-val" class="slider-val">15s</span>
+          <span class="kbd">E</span>
+        </label>
 
         <button id="save-btn" type="button" class="ui-btn">
           <span class="btn-label">Save PNG</span><span class="kbd">X</span>
