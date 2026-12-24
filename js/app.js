@@ -56,8 +56,10 @@
     isMenuVisible: false,
     isAutoPlaying: false,
     isMelodyPlaying: false,
-    openDropdown: null, // "melody" | "instrument" | "scale" | "text" | "font" | "color" | "theme" | "origin" | null
+    openDropdown: null, // "melody" | "instrument" | "scale" | "text" | "font" | "color" | "theme" | "origin" | "record" | null
     activeMelodyKey: "joy",
+    recordDurationSec: 5,
+    recordSecondsLeft: 0,
     helpVisible: false,
     activeColors: SAL.REGIONS.map((r) => r.color),
     regions: [],
@@ -448,7 +450,6 @@
       replant: dom.replantBtn,
       pause: dom.pauseBtn,
       save: dom.saveBtn,
-      record: dom.recordBtn,
       fade: dom.fadeBtn,
       fullscreen: dom.fullscreenBtn,
     };
@@ -751,6 +752,27 @@
           { value: "random", label: shortOptionLabel(t("originRandom")) },
         ],
         onSelect: (val) => setOriginMode(val),
+      },
+      {
+        id: "record",
+        wrap: dom.recordDropdown,
+        btn: dom.recordBtn,
+        menu: dom.recordMenu,
+        value: String(state.recordDurationSec),
+        isActive: false,
+        buttonLabel:
+          SAL.Renderer && SAL.Renderer.isRecordingVideo()
+            ? `● ${state.recordSecondsLeft}s`
+            : `${t("record")}: ${state.recordDurationSec}s`,
+        items: [5, 10, 20, 30, 60].map((sec) => ({
+          value: String(sec),
+          label: `${sec} s (MP4)`,
+        })),
+        onSelect: (val) => {
+          const sec = parseInt(val, 10) || 5;
+          state.recordDurationSec = sec;
+          handleRecordVideo(sec);
+        },
       },
     ];
   }
@@ -1057,7 +1079,7 @@
         state.fadeOlder &&
         i < 12 &&
         r.radius > 0 &&
-        (r.phase === "shown" || (r.phase !== "hiding" && r.zIndex < 21))
+        (r.phase === "shown" || (r.phase !== "hiding" && (r.zIndex < 21 || r.opacity < 1)))
       ) {
         r.opacity = Math.max(0, r.opacity - dt / 15);
         needsRedraw = true;
@@ -1511,13 +1533,7 @@
 
   function toggleFadeOlder() {
     state.fadeOlder = !state.fadeOlder;
-    if (!state.fadeOlder) {
-      for (let i = 0; i < 12; i++) {
-        state.regions[i].opacity = 1;
-        SAL.Renderer.drawLayer(i, state.regions[i]);
-        updateRegionPillStyle(i);
-      }
-    } else {
+    if (state.fadeOlder) {
       ensureAnimationLoop();
     }
     syncToolbarStates();
@@ -1937,34 +1953,41 @@
     showToast(ok ? t("toastSaved") : t("toastSaveBlocked"), ok ? 1800 : 3800);
   }
 
-  function handleRecordVideo() {
+  function handleRecordVideo(durationSec = null) {
     if (SAL.Renderer.isRecordingVideo()) {
       SAL.Renderer.stopVideoRecording();
       return;
     }
 
-    const labelEl = dom.recordBtn.querySelector(".btn-label");
+    const sec = durationSec || state.recordDurationSec || 5;
+    state.recordDurationSec = sec;
+    state.recordSecondsLeft = sec;
+
     const audioStream = SAL.Audio.isRunning()
       ? SAL.Audio.getMediaStream()
       : null;
 
     const started = SAL.Renderer.recordVideo({
-      durationMs: 5000,
+      durationMs: sec * 1000,
       getRegionStates: () => state.regions,
       getTheme: () => state.theme,
       audioStream,
       onTick: (secLeft) => {
+        state.recordSecondsLeft = secLeft;
         dom.recordBtn.classList.add("is-recording");
+        const labelEl = dom.recordBtn.querySelector(".btn-label");
         if (labelEl) labelEl.textContent = `● ${secLeft}s`;
       },
       onFinish: (ext) => {
+        state.recordSecondsLeft = 0;
         dom.recordBtn.classList.remove("is-recording");
-        if (labelEl) labelEl.textContent = t("record");
+        syncToolbarStates();
         showToast(`${t("toastRecordDone")} (.${ext})`, 2200);
       },
       onError: (reason) => {
+        state.recordSecondsLeft = 0;
         dom.recordBtn.classList.remove("is-recording");
-        if (labelEl) labelEl.textContent = t("record");
+        syncToolbarStates();
         showToast(
           reason === "blocked"
             ? t("toastRecordBlocked")
@@ -1975,7 +1998,7 @@
     });
 
     if (started) {
-      showToast(t("toastRecordStart"), 2000);
+      showToast(t("toastRecordStart").replace("{s}", String(sec)), 2000);
     }
   }
 
@@ -2166,7 +2189,16 @@
     );
     dom.pauseBtn.addEventListener("click", () => togglePauseAll());
     dom.saveBtn.addEventListener("click", () => handleSavePoster());
-    dom.recordBtn.addEventListener("click", () => handleRecordVideo());
+    if (dom.recordBtn) {
+      dom.recordBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (SAL.Renderer.isRecordingVideo()) {
+          SAL.Renderer.stopVideoRecording();
+        } else {
+          toggleDropdown("record");
+        }
+      });
+    }
     dom.fadeBtn.addEventListener("click", () => toggleFadeOlder());
     dom.fullscreenBtn.addEventListener("click", () => toggleFullscreen());
     dom.langBtn.addEventListener("click", () => toggleLang());
@@ -2510,7 +2542,9 @@
     dom.replantBtn = document.getElementById("replant-btn");
     dom.pauseBtn = document.getElementById("pause-btn");
     dom.saveBtn = document.getElementById("save-btn");
+    dom.recordDropdown = document.getElementById("record-dropdown");
     dom.recordBtn = document.getElementById("record-btn");
+    dom.recordMenu = document.getElementById("record-menu");
     dom.fadeBtn = document.getElementById("fade-btn");
     dom.fullscreenBtn = document.getElementById("fullscreen-btn");
     dom.langBtn = document.getElementById("lang-btn");

@@ -162,9 +162,14 @@
         <button id="save-btn" type="button" class="ui-btn">
           <span class="btn-label">Save PNG</span><span class="kbd">X</span>
         </button>
-        <button id="record-btn" type="button" class="ui-btn">
-          <span class="btn-label">Video 5s</span><span class="kbd">V</span>
-        </button>
+        <div id="record-dropdown" class="ui-dropdown">
+          <button id="record-btn" type="button" class="ui-btn" aria-haspopup="listbox" aria-expanded="false">
+            <span class="btn-label">Video: 5s</span>
+            <span class="dropdown-caret" aria-hidden="true">▾</span>
+            <span class="kbd">V</span>
+          </button>
+          <div id="record-menu" class="ui-dropdown-menu hidden" role="listbox" aria-label="Video Duration"></div>
+        </div>
         <button id="fullscreen-btn" type="button" class="ui-btn">
           <span class="btn-label">Fullscreen</span><span class="kbd">Z</span>
         </button>

@@ -899,7 +899,7 @@
     }
   }
 
-  // --- Clean 5-Second Video Recorder (Regions Only — No Menu, Popups, or Cursor) ---
+  // --- Clean Video Recorder (MP4 preferred, Regions Only — No Menu, Popups, or Cursor) ---
   let activeRecorder = null;
   let recordRafId = null;
   let recordStopTimer = null;
@@ -907,18 +907,28 @@
 
   function pickSupportedVideoMime(hasAudio) {
     if (typeof MediaRecorder === "undefined") return "";
+    // Prioritize native HD MP4 (H.264 Level 4.0 supports up to 1920x1080), falling back to WebM
     const candidates = hasAudio
       ? [
+          "video/mp4;codecs=avc1.640028,mp4a.40.2",
+          "video/mp4;codecs=avc1.4D4028,mp4a.40.2",
+          "video/mp4;codecs=avc1.42E028,mp4a.40.2",
+          "video/mp4;codecs=avc1.640028,opus",
+          "video/mp4;codecs=avc1,mp4a.40.2",
+          "video/mp4",
           "video/webm;codecs=vp9,opus",
           "video/webm;codecs=vp8,opus",
           "video/webm",
-          "video/mp4",
         ]
       : [
+          "video/mp4;codecs=avc1.640028",
+          "video/mp4;codecs=avc1.4D4028",
+          "video/mp4;codecs=avc1.42E028",
+          "video/mp4;codecs=avc1",
+          "video/mp4",
           "video/webm;codecs=vp9",
           "video/webm;codecs=vp8",
           "video/webm",
-          "video/mp4",
         ];
     for (const mime of candidates) {
       if (MediaRecorder.isTypeSupported(mime)) return mime;
@@ -940,10 +950,10 @@
       dark: "#0c1018",
     };
 
-    // Cap recording resolution cleanly at max 1600px wide & even dimensions
+    // Cap recording cleanly within H.264 Level 4.0 bounds (max 1600x1080, even dimensions)
     const rawW = Math.max(2, Math.round(viewW * dpr));
     const rawH = Math.max(2, Math.round(viewH * dpr));
-    const scaleFactor = rawW > 1600 ? 1600 / rawW : 1;
+    const scaleFactor = Math.min(1, 1600 / rawW, 1080 / rawH);
     const recW = Math.max(2, Math.round((rawW * scaleFactor) / 2) * 2);
     const recH = Math.max(2, Math.round((rawH * scaleFactor) / 2) * 2);
 
@@ -1112,7 +1122,7 @@
       recordRafId = requestAnimationFrame(loop);
     }
 
-    recorder.start();
+    recorder.start(1000);
     renderRecordFrame();
     recordRafId = requestAnimationFrame(loop);
 
