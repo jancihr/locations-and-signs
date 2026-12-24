@@ -905,35 +905,38 @@
   let recordStopTimer = null;
   let recordCountdownTimer = null;
 
-  function pickSupportedVideoMime(hasAudio) {
-    if (typeof MediaRecorder === "undefined") return "";
-    // Prioritize native HD MP4 (H.264 Level 4.0 supports up to 1920x1080), falling back to WebM
-    const candidates = hasAudio
+  function getVideoCandidates(hasAudio) {
+    if (typeof MediaRecorder === "undefined") return [];
+    // Prefer native MP4 (Chrome 126+, Safari, Edge), then WebM (all Chrome/Firefox versions)
+    const list = hasAudio
       ? [
-          "video/mp4;codecs=avc1.640028,mp4a.40.2",
-          "video/mp4;codecs=avc1.4D4028,mp4a.40.2",
-          "video/mp4;codecs=avc1.42E028,mp4a.40.2",
-          "video/mp4;codecs=avc1.640028,opus",
-          "video/mp4;codecs=avc1,mp4a.40.2",
           "video/mp4",
+          "video/mp4;codecs=avc1,opus",
+          "video/mp4;codecs=vp9,opus",
+          "video/mp4;codecs=avc1,mp4a.40.2",
+          "video/mp4;codecs=avc1.4D4028,mp4a.40.2",
           "video/webm;codecs=vp9,opus",
           "video/webm;codecs=vp8,opus",
           "video/webm",
         ]
       : [
-          "video/mp4;codecs=avc1.640028",
-          "video/mp4;codecs=avc1.4D4028",
-          "video/mp4;codecs=avc1.42E028",
-          "video/mp4;codecs=avc1",
           "video/mp4",
+          "video/mp4;codecs=avc1",
+          "video/mp4;codecs=vp9",
+          "video/mp4;codecs=avc1.4D4028",
           "video/webm;codecs=vp9",
           "video/webm;codecs=vp8",
           "video/webm",
         ];
-    for (const mime of candidates) {
-      if (MediaRecorder.isTypeSupported(mime)) return mime;
-    }
-    return "";
+    const supported = list.filter((mime) => {
+      try {
+        return MediaRecorder.isTypeSupported(mime);
+      } catch (_) {
+        return false;
+      }
+    });
+    supported.push(""); // Final browser-default fallback (no explicit mimeType)
+    return supported;
   }
 
   function recordVideo(options = {}) {
@@ -950,12 +953,12 @@
       dark: "#0c1018",
     };
 
-    // Cap recording cleanly within H.264 Level 4.0 bounds (max 1600x1080, even dimensions)
-    const rawW = Math.max(2, Math.round(viewW * dpr));
-    const rawH = Math.max(2, Math.round(viewH * dpr));
-    const scaleFactor = Math.min(1, 1600 / rawW, 1080 / rawH);
-    const recW = Math.max(2, Math.round((rawW * scaleFactor) / 2) * 2);
-    const recH = Math.max(2, Math.round((rawH * scaleFactor) / 2) * 2);
+    // Cap cleanly within 1280x720 & exact multiples of 16 for universal Chrome/macOS H.264 compatibility
+    const rawW = Math.max(16, Math.round(viewW * dpr));
+    const rawH = Math.max(16, Math.round(viewH * dpr));
+    const scaleFactor = Math.min(1, 1280 / rawW, 720 / rawH);
+    const recW = Math.max(16, Math.round((rawW * scaleFactor) / 16) * 16);
+    const recH = Math.max(16, Math.round((rawH * scaleFactor) / 16) * 16);
 
     const recCanvas = document.createElement("canvas");
     recCanvas.width = recW;
@@ -1025,31 +1028,22 @@
           .getAudioTracks()
           .filter((tr) => tr.readyState === "live")
       : [];
-    const hasAudio = audioTracks.length > 0;
-    const stream = new MediaStream([...videoTracks, ...audioTracks]);
 
-    const mimeType = pickSupportedVideoMime(hasAudio);
-    const recorderOpts = mimeType
-      ? { mimeType, videoBitsPerSecond: 5000000 }
-      : { videoBitsPerSecond: 5000000 };
-
-    let recorder;
-    try {
-      recorder = new MediaRecorder(stream, recorderOpts);
-    } catch (_) {
-      try {
-        recorder = new MediaRecorder(stream);
-      } catch (_) {
-        canvasStream.getTracks().forEach((tr) => tr.stop());
-        detachRecCanvas();
-        if (options.onError) options.onError("unsupported");
-        return false;
-      }
+    // Build ordered attempts: first with audio (if live), then video-only fallback
+    const attempts = [];
+    if (audioTracks.length > 0) {
+      const avStream = new MediaStream([...videoTracks, ...audioTracks]);
+      getVideoCandidates(true).forEach((mime) =>
+        attempts.push({ stream: avStream, mime }),
+      );
     }
+    const vOnlyStream = new MediaStream([...videoTracks]);
+    getVideoCandidates(false).forEach((mime) =>
+      attempts.push({ stream: vOnlyStream, mime }),
+    );
 
-    const chunks = [];
-    let failed = false;
-    activeRecorder = recorder;
+    let finished = false;
+    let startTime = Date.now();
 
     function cleanupTimers() {
       if (recordRafId) {
@@ -1066,49 +1060,12 @@
       }
     }
 
-    recorder.ondataavailable = (e) => {
-      if (e.data && e.data.size > 0) chunks.push(e.data);
-    };
-
-    recorder.onerror = () => {
-      failed = true;
+    function teardownAll() {
       cleanupTimers();
       canvasStream.getTracks().forEach((tr) => tr.stop());
       detachRecCanvas();
       activeRecorder = null;
-      if (options.onError) options.onError("unsupported");
-    };
-
-    recorder.onstop = () => {
-      cleanupTimers();
-      canvasStream.getTracks().forEach((tr) => tr.stop());
-      detachRecCanvas();
-      activeRecorder = null;
-      if (failed) return;
-
-      const finalMime = recorder.mimeType || mimeType || "video/webm";
-      const blob = new Blob(chunks, { type: finalMime });
-      if (blob.size === 0) {
-        if (options.onError) options.onError("unsupported");
-        return;
-      }
-
-      const ext = finalMime.includes("mp4") ? "mp4" : "webm";
-      const url = URL.createObjectURL(blob);
-
-      const now = new Date();
-      const pad = (n) => String(n).padStart(2, "0");
-      const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `signs-and-locations-${stamp}.${ext}`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      setTimeout(() => URL.revokeObjectURL(url), 4000);
-
-      if (options.onFinish) options.onFinish(ext);
-    };
+    }
 
     function loop() {
       if (!activeRecorder || activeRecorder.state !== "recording") return;
@@ -1122,29 +1079,125 @@
       recordRafId = requestAnimationFrame(loop);
     }
 
-    recorder.start(1000);
-    renderRecordFrame();
-    recordRafId = requestAnimationFrame(loop);
+    function startTimers() {
+      cleanupTimers();
+      startTime = Date.now();
+      renderRecordFrame();
+      recordRafId = requestAnimationFrame(loop);
 
-    const startTime = Date.now();
-    if (options.onTick) options.onTick(Math.ceil(durationMs / 1000));
-    recordCountdownTimer = setInterval(() => {
-      const remaining = Math.max(
-        1,
-        Math.ceil((durationMs - (Date.now() - startTime)) / 1000),
-      );
-      if (options.onTick) options.onTick(remaining);
-    }, 250);
+      if (options.onTick) options.onTick(Math.ceil(durationMs / 1000));
+      recordCountdownTimer = setInterval(() => {
+        const remaining = Math.max(
+          1,
+          Math.ceil((durationMs - (Date.now() - startTime)) / 1000),
+        );
+        if (options.onTick) options.onTick(remaining);
+      }, 250);
 
-    recordStopTimer = setTimeout(() => {
-      stopVideoRecording();
-    }, durationMs);
+      recordStopTimer = setTimeout(() => {
+        stopVideoRecording();
+      }, durationMs);
+    }
 
-    return true;
+    function tryStartAttempt(attemptIdx) {
+      if (finished) return false;
+      if (attemptIdx >= attempts.length) {
+        finished = true;
+        teardownAll();
+        if (options.onError) options.onError("unsupported");
+        return false;
+      }
+
+      const { stream, mime } = attempts[attemptIdx];
+      let recorder;
+      try {
+        const opts = mime
+          ? { mimeType: mime, videoBitsPerSecond: 4500000 }
+          : { videoBitsPerSecond: 4500000 };
+        recorder = new MediaRecorder(stream, opts);
+      } catch (_) {
+        return tryStartAttempt(attemptIdx + 1);
+      }
+
+      const chunks = [];
+      let failedThisAttempt = false;
+      activeRecorder = recorder;
+
+      recorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) chunks.push(e.data);
+      };
+
+      recorder.onerror = () => {
+        if (finished || failedThisAttempt) return;
+        failedThisAttempt = true;
+        try {
+          if (recorder.state !== "inactive") recorder.stop();
+        } catch (_) {}
+        // Seamless runtime failover to next codec/stream if Chrome rejects this encoder
+        if (chunks.length === 0) {
+          tryStartAttempt(attemptIdx + 1);
+        } else {
+          finished = true;
+          teardownAll();
+          if (options.onError) options.onError("unsupported");
+        }
+      };
+
+      recorder.onstop = () => {
+        if (finished || failedThisAttempt) return;
+        const finalMime = recorder.mimeType || mime || "video/mp4";
+        const blob = new Blob(chunks, { type: finalMime });
+        if (blob.size === 0) {
+          // If this encoder emitted 0 bytes, fail over to next candidate automatically
+          if (attemptIdx + 1 < attempts.length) {
+            tryStartAttempt(attemptIdx + 1);
+            return;
+          }
+          finished = true;
+          teardownAll();
+          if (options.onError) options.onError("unsupported");
+          return;
+        }
+
+        finished = true;
+        teardownAll();
+
+        const ext = finalMime.includes("mp4") ? "mp4" : "webm";
+        const url = URL.createObjectURL(blob);
+
+        const now = new Date();
+        const pad = (n) => String(n).padStart(2, "0");
+        const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `signs-and-locations-${stamp}.${ext}`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+
+        if (options.onFinish) options.onFinish(ext);
+      };
+
+      try {
+        recorder.start(1000);
+      } catch (_) {
+        failedThisAttempt = true;
+        return tryStartAttempt(attemptIdx + 1);
+      }
+
+      startTimers();
+      return true;
+    }
+
+    return tryStartAttempt(0);
   }
 
   function stopVideoRecording() {
     if (activeRecorder && activeRecorder.state === "recording") {
+      try {
+        activeRecorder.requestData();
+      } catch (_) {}
       try {
         activeRecorder.stop();
       } catch (_) {}
