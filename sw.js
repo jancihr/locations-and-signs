@@ -1,4 +1,4 @@
-const CACHE_NAME = "signs-and-locations-v16";
+const CACHE_NAME = "signs-and-locations-v23";
 const CORE_ASSETS = [
   "./",
   "./index.html",
@@ -10,7 +10,6 @@ const CORE_ASSETS = [
   "./js/globe3d.js",
   "./js/app.js",
   "./img/icon.svg",
-  "./img/borders.svg",
   "./img/regions.png",
   "./img/mask_ara.png",
   "./img/mask_arm.png",

@@ -51,7 +51,6 @@
     instrument: "ethereal",
     scale: "major",
     fadeOlder: true,
-    showOrigins: true,
     galleryMode: false,
     is3DMode: false,
     isMenuVisible: false,
@@ -100,6 +99,10 @@
   let isRegenerating = false;
   let lastGeneratedIs3D = false;
   let isSwitching3D = false;
+
+  // Origin dots automatic per-region visibility:
+  // Shown only in "Home" origin mode (predefined) and individually per hidden script.
+  const originAlphas = new Array(12).fill(1);
 
   // Cached DOM references
   const dom = {};
@@ -389,7 +392,6 @@
     dom.soundBtn.classList.toggle("is-active", SAL.Audio.isEnabled());
     dom.infoBtn.classList.toggle("is-active", state.helpVisible);
     dom.fadeBtn.classList.toggle("is-active", state.fadeOlder);
-    dom.originsBtn.classList.toggle("is-active", state.showOrigins);
     dom.fullscreenBtn.classList.toggle("is-active", state.galleryMode);
     if (dom.mode3dBtn) {
       dom.mode3dBtn.classList.toggle("is-active", state.is3DMode);
@@ -448,7 +450,6 @@
       save: dom.saveBtn,
       record: dom.recordBtn,
       fade: dom.fadeBtn,
-      origins: dom.originsBtn,
       fullscreen: dom.fullscreenBtn,
     };
     for (const [key, btn] of Object.entries(mapLabels)) {
@@ -501,7 +502,6 @@
       dom.saveBtn.title = tips.save;
       dom.recordBtn.title = tips.record;
       dom.fadeBtn.title = tips.fade;
-      dom.originsBtn.title = tips.origins;
       dom.fullscreenBtn.title = tips.fullscreen;
       dom.langBtn.title = tips.lang;
 
@@ -953,9 +953,7 @@
       });
       lastGeneratedIs3D = targetIs3D;
 
-      if (state.showOrigins) {
-        SAL.Renderer.setOriginsVisible(true, state.activeColors);
-      }
+      SAL.Renderer.setOriginsColors(state.activeColors);
 
       for (let i = 0; i < 14; i++) {
         SAL.Renderer.drawLayer(i, state.regions[i]);
@@ -1024,6 +1022,23 @@
       }
     }
     return true;
+  }
+
+  function isScriptActive(i) {
+    const r = state.regions[i];
+    return Boolean(r && (r.phase !== "hidden" || r.radius > 0));
+  }
+
+  function anyScriptActive() {
+    for (let i = 0; i < 12; i++) {
+      if (isScriptActive(i)) return true;
+    }
+    return false;
+  }
+
+  function getOriginTargetAlpha(i) {
+    if (state.originMode !== "predefined") return 0;
+    return isScriptActive(i) ? 0 : 1;
   }
 
   function tick(now) {
@@ -1174,6 +1189,31 @@
       if (needsRedraw) {
         SAL.Renderer.drawLayer(i, r);
       }
+    }
+
+    // Smoothly update each script's origin dot individually:
+    // visible only in "Home" origin mode and only while that script is hidden
+    let originsChanged = false;
+    for (let i = 0; i < 12; i++) {
+      const target = getOriginTargetAlpha(i);
+      const cur = originAlphas[i];
+      if (Math.abs(cur - target) > 0.001) {
+        const fadeDurationSec = target > cur ? 2.0 : 0.9;
+        const delta = dt / fadeDurationSec;
+        originAlphas[i] =
+          target > cur
+            ? Math.min(target, cur + delta)
+            : Math.max(target, cur - delta);
+        originsChanged = true;
+
+        if (Math.abs(originAlphas[i] - target) > 0.001) {
+          anyActive = true;
+        }
+      }
+    }
+
+    if (originsChanged) {
+      SAL.Renderer.setOriginsOpacities(originAlphas);
     }
 
     if (anyActive) {
@@ -1482,13 +1522,6 @@
     }
     syncToolbarStates();
     showToast(state.fadeOlder ? t("toastFadeOn") : t("toastFadeOff"));
-  }
-
-  function toggleOrigins() {
-    state.showOrigins = !state.showOrigins;
-    SAL.Renderer.setOriginsVisible(state.showOrigins, state.activeColors);
-    syncToolbarStates();
-    showToast(state.showOrigins ? t("toastOriginsOn") : t("toastOriginsOff"));
   }
 
   function setTextMode(mode) {
@@ -1823,6 +1856,7 @@
   function setOriginMode(mode) {
     state.originMode = mode;
     syncToolbarStates();
+    ensureAnimationLoop();
     const labelMap = {
       center: t("originCenter"),
       predefined: t("originPredefined"),
@@ -2134,7 +2168,6 @@
     dom.saveBtn.addEventListener("click", () => handleSavePoster());
     dom.recordBtn.addEventListener("click", () => handleRecordVideo());
     dom.fadeBtn.addEventListener("click", () => toggleFadeOlder());
-    dom.originsBtn.addEventListener("click", () => toggleOrigins());
     dom.fullscreenBtn.addEventListener("click", () => toggleFullscreen());
     dom.langBtn.addEventListener("click", () => toggleLang());
 
@@ -2253,7 +2286,7 @@
           showToast(state.isMenuVisible ? t("toastMenuOn") : t("toastMenuOff"));
           e.preventDefault();
           break;
-        case "y":
+        case "d":
           toggle3DMode();
           e.preventDefault();
           break;
@@ -2268,40 +2301,8 @@
           showToast(state.isAutoPlaying ? t("toastAutoOn") : t("toastAutoOff"));
           e.preventDefault();
           break;
-        case "j":
-          cycleMelody();
-          e.preventDefault();
-          break;
-        case "k":
-          toggleLang();
-          e.preventDefault();
-          break;
-        case "w":
-          cycleTextMode();
-          e.preventDefault();
-          break;
-        case "n":
-          cycleInstrument();
-          e.preventDefault();
-          break;
-        case "q":
-          cycleScale();
-          e.preventDefault();
-          break;
-        case "u":
-          toggleFadeOlder();
-          e.preventDefault();
-          break;
-        case "h":
-          toggleOrigins();
-          e.preventDefault();
-          break;
-        case "v":
-          toggleFullscreen();
-          e.preventDefault();
-          break;
-        case "s":
-          toggleSound(true);
+        case " ":
+          togglePauseAll();
           e.preventDefault();
           break;
         case "c":
@@ -2309,37 +2310,78 @@
           showToast(t("toastCleared"));
           e.preventDefault();
           break;
-        case "e":
-          regenerateTexturesAndRepaint(true, false);
+        case "y":
+          cycleMelody();
           e.preventDefault();
           break;
-        case " ":
-        case "x":
-          togglePauseAll();
+        case "s":
+          toggleSound(true);
           e.preventDefault();
           break;
-        case "l":
-          cycleColorMode();
+        case "n":
+          cycleInstrument();
+          e.preventDefault();
+          break;
+        case "k":
+          cycleScale();
+          e.preventDefault();
+          break;
+        case "-":
+        case "_":
+        case "+":
+        case "=": {
+          const delta = k === "+" || k === "=" ? 10 : -10;
+          const nextVol = Math.max(0, Math.min(100, state.volume + delta));
+          if (nextVol !== state.volume) {
+            updateVolumeFromSlider(nextVol);
+            dom.volumeSlider.value = String(state.volume);
+            showToast(`${t("volume")}: ${state.volume}%`);
+          }
+          e.preventDefault();
+          break;
+        }
+        case "t":
+          cycleTextMode();
           e.preventDefault();
           break;
         case "r":
-          cycleOriginMode();
+          regenerateTexturesAndRepaint(true, false);
           e.preventDefault();
           break;
         case "f":
           cycleFontFamily();
           e.preventDefault();
           break;
-        case "t":
+        case "u":
+          cycleColorMode();
+          e.preventDefault();
+          break;
+        case "w":
           cycleTheme();
           e.preventDefault();
           break;
-        case "d":
+        case "h":
+          cycleOriginMode();
+          e.preventDefault();
+          break;
+        case "e":
+          toggleFadeOlder();
+          e.preventDefault();
+          break;
+        case "x":
           handleSavePoster();
           e.preventDefault();
           break;
-        case "z":
+        case "v":
           handleRecordVideo();
+          e.preventDefault();
+          break;
+        case "z":
+          toggleFullscreen();
+          e.preventDefault();
+          break;
+        case "l":
+          toggleLang();
           e.preventDefault();
           break;
         case "b":
@@ -2470,7 +2512,6 @@
     dom.saveBtn = document.getElementById("save-btn");
     dom.recordBtn = document.getElementById("record-btn");
     dom.fadeBtn = document.getElementById("fade-btn");
-    dom.originsBtn = document.getElementById("origins-btn");
     dom.fullscreenBtn = document.getElementById("fullscreen-btn");
     dom.langBtn = document.getElementById("lang-btn");
 
@@ -2573,8 +2614,12 @@
         onUserActivity: () => resetIdleTimer(),
       });
     }
-    if (state.showOrigins) {
-      SAL.Renderer.setOriginsVisible(true, state.activeColors);
+    if (state.originMode === "predefined") {
+      originAlphas.fill(1);
+      SAL.Renderer.setOriginsOpacities(originAlphas, state.activeColors);
+    } else {
+      originAlphas.fill(0);
+      SAL.Renderer.setOriginsOpacities(originAlphas, state.activeColors);
     }
     applyTranslations();
     bindEvents();

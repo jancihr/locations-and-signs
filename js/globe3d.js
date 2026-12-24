@@ -504,10 +504,7 @@
       const layer = ordered[i];
       const srcCanvas = srcLayers.displayCanvases[layer.idx];
       if (!srcCanvas) continue;
-      drawCroppedLayer(
-        srcCanvas,
-        layer.idx === 12 && theme === "dark" ? "invert(1) opacity(0.68)" : null,
-      );
+      drawCroppedLayer(srcCanvas, null);
     }
 
     // Draw pulsing historical origin markers if enabled

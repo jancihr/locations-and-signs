@@ -38,9 +38,9 @@
   let rippleLoopActive = false;
   let lastRippleTime = 0;
 
-  // Pulsing historical origin markers
+  // Historical origin markers (static dots with independent per-region opacity fading)
   let originsVisible = false;
-  let originsLoopActive = false;
+  let originsOpacities = new Array(12).fill(0);
   let originsColors = SAL.REGIONS.map((r) => r.color);
 
   let fileAssetsPromise = null;
@@ -165,6 +165,10 @@
       maskCanvas.width = Math.max(1, Math.round(viewW));
       maskCanvas.height = Math.max(1, Math.round(viewH));
     }
+
+    if (originsVisible) {
+      drawOrigins();
+    }
   }
 
   async function loadCoreAssets() {
@@ -174,14 +178,6 @@
       tasks.push(
         loadImageCached("img/regions.png").then((img) => {
           assetCache.landMask = img;
-        }),
-      );
-    }
-    if (!assetCache.borders) {
-      tasks.push(
-        loadImageCached("img/borders.svg").then((img) => {
-          assetCache.borders = img;
-          textures[12] = img;
         }),
       );
     }
@@ -473,6 +469,69 @@
     return combined;
   }
 
+  function buildColoredBordersTexture(activeColors) {
+    const borders = document.createElement("canvas");
+    borders.width = Math.max(1, Math.round(viewW * dpr));
+    borders.height = Math.max(1, Math.round(viewH * dpr));
+    borders._isViewportAligned = true;
+    const bCtx = borders.getContext("2d");
+    bCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const scratch = document.createElement("canvas");
+    scratch.width = borders.width;
+    scratch.height = borders.height;
+    const sCtx = scratch.getContext("2d");
+    sCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const offsets = [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ];
+
+    for (let i = 0; i < SAL.REGIONS.length; i++) {
+      const mask = assetCache.regionMasks[i];
+      if (!mask) continue;
+
+      sCtx.clearRect(0, 0, viewW, viewH);
+      sCtx.globalCompositeOperation = "source-over";
+      for (let k = 0; k < offsets.length; k++) {
+        sCtx.drawImage(
+          mask,
+          zoomedDims.x + offsets[k][0],
+          zoomedDims.y + offsets[k][1],
+          zoomedDims.w,
+          zoomedDims.h,
+        );
+      }
+
+      // Subtract interior -> exact 1px border outline for this region
+      sCtx.globalCompositeOperation = "destination-out";
+      sCtx.drawImage(
+        mask,
+        zoomedDims.x,
+        zoomedDims.y,
+        zoomedDims.w,
+        zoomedDims.h,
+      );
+
+      // Tint with the region's current active color
+      sCtx.globalCompositeOperation = "source-in";
+      sCtx.fillStyle = activeColors[i] || SAL.REGIONS[i].color;
+      sCtx.fillRect(0, 0, viewW, viewH);
+
+      // Draw onto borders layer at 25% opacity
+      bCtx.save();
+      bCtx.globalAlpha = 0.25;
+      bCtx.globalCompositeOperation = "source-over";
+      bCtx.drawImage(scratch, 0, 0, viewW, viewH);
+      bCtx.restore();
+    }
+
+    return borders;
+  }
+
   async function regenerateTextures(options) {
     await loadCoreAssets();
 
@@ -495,6 +554,7 @@
       }
     }
 
+    textures[12] = buildColoredBordersTexture(options.activeColors);
     textures[13] = buildCombinedRegionsTexture();
     drawVersion++;
   }
@@ -612,7 +672,7 @@
     }
   }
 
-  // --- Pulsing Historical Origin Markers ---
+  // --- Static Historical Origin Markers ---
   function hexToRgb(hex) {
     if (!hex || hex[0] !== "#") return { r: 30, g: 180, b: 90 };
     const clean =
@@ -626,67 +686,67 @@
     };
   }
 
-  function setOriginsColors(colors) {
-    if (colors) originsColors = colors.slice();
-  }
-
-  function setOriginsVisible(visible, colors) {
-    originsVisible = Boolean(visible);
-    if (colors) originsColors = colors.slice();
-
-    if (!originsVisible) {
-      if (originsCtx) originsCtx.clearRect(0, 0, viewW, viewH);
-      drawVersion++;
-      originsLoopActive = false;
-      return;
-    }
-
-    if (!originsLoopActive) {
-      originsLoopActive = true;
-      requestAnimationFrame(animateOrigins);
-    }
-  }
-
-  function animateOrigins(now) {
-    if (!originsVisible || !originsCtx) {
-      originsLoopActive = false;
-      return;
-    }
-
+  function drawOrigins() {
+    if (!originsCtx) return;
     originsCtx.clearRect(0, 0, viewW, viewH);
     drawVersion++;
-    const scale = zoomedDims.w / SAL.MAP_WIDTH;
-    const t = now * 0.0022;
+    if (!originsVisible) return;
 
+    const scale = zoomedDims.w / SAL.MAP_WIDTH;
+    originsCtx.save();
     for (let i = 0; i < SAL.REGIONS.length; i++) {
+      const alpha = originsOpacities[i] || 0;
+      if (alpha <= 0.001) continue;
+
       const reg = SAL.REGIONS[i];
       const x = reg.originX * scale + zoomedDims.x;
       const y = reg.originY * scale + zoomedDims.y;
       const rgb = hexToRgb(originsColors[i] || reg.color);
 
-      // Staggered gentle breathing phase per script
-      const pulse = (Math.sin(t + i * 0.55) + 1) * 0.5;
-      const haloR = 6 + pulse * 10;
-      const haloAlpha = 0.55 - pulse * 0.42;
+      originsCtx.globalAlpha = Math.max(0, Math.min(1, alpha));
 
       originsCtx.beginPath();
-      originsCtx.arc(x, y, haloR, 0, Math.PI * 2);
-      originsCtx.strokeStyle = `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${haloAlpha.toFixed(3)})`;
-      originsCtx.lineWidth = 1.6;
-      originsCtx.stroke();
-
-      originsCtx.beginPath();
-      originsCtx.arc(x, y, 3.6, 0, Math.PI * 2);
-      originsCtx.fillStyle = `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.92)`;
+      originsCtx.arc(x, y, 3.8, 0, Math.PI * 2);
+      originsCtx.fillStyle = `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.94)`;
       originsCtx.fill();
 
       originsCtx.beginPath();
-      originsCtx.arc(x, y, 1.5, 0, Math.PI * 2);
+      originsCtx.arc(x, y, 1.4, 0, Math.PI * 2);
       originsCtx.fillStyle = "rgba(255, 255, 255, 0.9)";
       originsCtx.fill();
     }
+    originsCtx.restore();
+  }
 
-    requestAnimationFrame(animateOrigins);
+  function setOriginsColors(colors) {
+    if (colors) originsColors = colors.slice();
+    if (originsVisible) drawOrigins();
+  }
+
+  function setOriginsOpacities(alphas, colors) {
+    if (colors) originsColors = colors.slice();
+    let changed = Boolean(colors);
+    let anyVisible = false;
+    for (let i = 0; i < 12; i++) {
+      const next = Math.max(0, Math.min(1, Number(alphas[i]) || 0));
+      if (Math.abs(next - originsOpacities[i]) >= 0.0005) {
+        originsOpacities[i] = next;
+        changed = true;
+      }
+      if (originsOpacities[i] > 0.001) anyVisible = true;
+    }
+    if (!changed && anyVisible === originsVisible) return;
+    originsVisible = anyVisible;
+    drawOrigins();
+  }
+
+  function setOriginsOpacity(alpha, colors) {
+    const val = Math.max(0, Math.min(1, Number(alpha) || 0));
+    setOriginsOpacities(new Array(12).fill(val), colors);
+  }
+
+  function setOriginsVisible(visible, colors) {
+    setOriginsOpacity(visible ? 1 : 0, colors);
   }
 
   // --- Ripples ---
@@ -798,12 +858,7 @@
       for (const layer of layers) {
         const srcCanvas = displayCanvases[layer.idx];
         if (!srcCanvas) continue;
-        oCtx.save();
-        if (layer.idx === 12 && options.theme === "dark") {
-          oCtx.filter = "invert(1) opacity(0.68)";
-        }
         oCtx.drawImage(srcCanvas, 0, 0);
-        oCtx.restore();
       }
 
       if (originsVisible && originsCanvas) {
@@ -938,12 +993,7 @@
       for (const layer of layers) {
         const srcCanvas = displayCanvases[layer.idx];
         if (!srcCanvas) continue;
-        rCtx.save();
-        if (layer.idx === 12 && theme === "dark") {
-          rCtx.filter = "invert(1) opacity(0.68)";
-        }
         rCtx.drawImage(srcCanvas, 0, 0, recW, recH);
-        rCtx.restore();
       }
     }
 
@@ -1101,6 +1151,8 @@
     clearLayer,
     setCanvasZIndex,
     setOriginsColors,
+    setOriginsOpacities,
+    setOriginsOpacity,
     setOriginsVisible,
     createRipple,
     exportPoster,
