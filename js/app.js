@@ -103,6 +103,8 @@
   let hoverHideTimer = null;
   let lastHoveredRegion = null;
   let idleTimer = null;
+  let idleCollapseTimer = null;
+  let pendingIdleMenuCollapse = false;
   let customTextTimer = null;
   let isRegenerating = false;
   let lastGeneratedIs3D = false;
@@ -1480,7 +1482,16 @@
 
   // --- Controls & Modes ---
   function toggleMenu() {
-    state.isMenuVisible = !state.isMenuVisible;
+    if (idleCollapseTimer) {
+      clearTimeout(idleCollapseTimer);
+      idleCollapseTimer = null;
+    }
+    if (pendingIdleMenuCollapse) {
+      pendingIdleMenuCollapse = false;
+      state.isMenuVisible = true;
+    } else {
+      state.isMenuVisible = !state.isMenuVisible;
+    }
     if (!state.isMenuVisible) state.openDropdown = null;
     document.body.classList.remove("ui-idle", "kiosk-idle");
     resetIdleTimer();
@@ -1560,6 +1571,18 @@
       clearTimeout(idleTimer);
       idleTimer = null;
     }
+    if (idleCollapseTimer) {
+      clearTimeout(idleCollapseTimer);
+      idleCollapseTimer = null;
+    }
+    if (pendingIdleMenuCollapse) {
+      pendingIdleMenuCollapse = false;
+      if (state.isMenuVisible) {
+        state.isMenuVisible = false;
+        state.openDropdown = null;
+        syncToolbarStates();
+      }
+    }
     document.body.classList.remove("ui-idle", "kiosk-idle");
     if (!state.helpVisible && !state.openDropdown) {
       idleTimer = setTimeout(() => {
@@ -1576,6 +1599,18 @@
         }
         if (state.galleryMode) {
           document.body.classList.add("kiosk-idle");
+        }
+        if (state.isMenuVisible) {
+          pendingIdleMenuCollapse = true;
+          idleCollapseTimer = setTimeout(() => {
+            idleCollapseTimer = null;
+            pendingIdleMenuCollapse = false;
+            if (state.isMenuVisible) {
+              state.isMenuVisible = false;
+              state.openDropdown = null;
+              syncToolbarStates();
+            }
+          }, 660);
         }
       }, 5000);
     }
