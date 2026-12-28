@@ -45,7 +45,7 @@
     textMode: "random", // "random" | "title" | "peace" | "custom"
     customText: "",
     fontFamily: "sans-serif",
-    fontSize: 12,
+    fontSize: 32,
     speedSlider: 22, // 0..100 (22 = 0.25x meditative start, 50 = 1.0x, 100 = 12x fast)
     volume: 80, // 0..100
     instrument: "ethereal",
@@ -913,7 +913,7 @@
 
   // --- Cultural Script Hover Card ---
   function showScriptCard(regionIndex, autoHideMs = null) {
-    if (isTouchDevice()) return;
+    if (isTouchDevice() || state.originMode === "random") return;
     if (regionIndex < 0 || regionIndex >= SAL.REGIONS.length) return;
     if (hoverHideTimer) {
       clearTimeout(hoverHideTimer);
@@ -1687,43 +1687,39 @@
   function scheduleAutoPlayStep() {
     if (!state.isAutoPlaying) return;
 
-    const count = Math.floor(Math.pow(Math.random(), 0.55) * 3) + 1;
-    const picked = [];
-    for (let k = 0; k < count; k++) {
-      let totalWeight = 0;
-      const weights = [];
-      for (let i = 0; i < 12; i++) {
-        const phase = state.regions[i].phase;
-        // Never interrupt a region mid-reveal or mid-collapse; only pick fully settled regions
-        if (picked.includes(i) || phase === "revealing" || phase === "hiding") {
-          weights[i] = 0;
-        } else {
-          weights[i] = phase === "hidden" ? 5 : 4;
-        }
-        totalWeight += weights[i];
+    // Always trigger strictly one settled region per step, at a slightly livelier cadence
+    let totalWeight = 0;
+    const weights = [];
+    for (let i = 0; i < 12; i++) {
+      const phase = state.regions[i].phase;
+      // Never interrupt a region mid-reveal or mid-collapse; only pick fully settled regions
+      if (phase === "revealing" || phase === "hiding") {
+        weights[i] = 0;
+      } else {
+        weights[i] = phase === "hidden" ? 5 : 4;
       }
-      if (totalWeight <= 0) break;
+      totalWeight += weights[i];
+    }
+
+    if (totalWeight > 0) {
       let roll = Math.random() * totalWeight;
       for (let i = 0; i < 12; i++) {
         roll -= weights[i];
         if (roll < 0) {
-          picked.push(i);
+          triggerRegion(i, { fromMapClick: false, reverseOnToggle: false });
           break;
         }
       }
     }
 
-    picked.forEach((idx) => {
-      triggerRegion(idx, { fromMapClick: false, reverseOnToggle: false });
-    });
-
     const baseInterval = Math.max(
-      450,
-      Math.min(5500, getRevealDurationSec() * 480),
+      350,
+      Math.min(2600, getRevealDurationSec() * 240),
     );
     autoPlayTimer = setTimeout(
       scheduleAutoPlayStep,
-      Math.floor(Math.random() * baseInterval) + Math.round(baseInterval * 0.45),
+      Math.floor(Math.random() * baseInterval * 0.7) +
+        Math.round(baseInterval * 0.45),
     );
   }
 
@@ -1901,6 +1897,13 @@
 
   function setOriginMode(mode) {
     state.originMode = mode;
+    if (mode === "random" && dom.scriptCard) {
+      if (hoverHideTimer) {
+        clearTimeout(hoverHideTimer);
+        hoverHideTimer = null;
+      }
+      dom.scriptCard.classList.remove("visible");
+    }
     syncToolbarStates();
     ensureAnimationLoop();
     const labelMap = {
