@@ -151,7 +151,7 @@ body.mode-3d #ripple-canvas {
   cursor: pointer;
 }
 
-/* Top-left Subtle Gallery Badge & Script Story Card */
+/* Top HUD: Script Story Card (click-through, flips right when hovering left-side regions) */
 #top-hud {
   position: fixed;
   top: 14px;
@@ -160,13 +160,18 @@ body.mode-3d #ripple-canvas {
   z-index: 900;
   display: flex;
   align-items: flex-start;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 12px;
   pointer-events: none;
 }
 
+#top-hud.card-right {
+  justify-content: flex-end;
+}
+
 #script-card {
-  pointer-events: auto;
+  pointer-events: none;
+  user-select: none;
   max-width: 340px;
   padding: 12px 15px;
   border-radius: 14px;
@@ -248,16 +253,36 @@ body.mode-3d #ripple-canvas {
 /* Bottom Floating Control Dock */
 #menu-bar {
   position: fixed;
-  bottom: 14px;
+  bottom: calc(14px + env(safe-area-inset-bottom, 0px));
   left: 12px;
   right: 12px;
   z-index: 1000;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   pointer-events: none;
   transition: opacity 280ms ease;
+}
+
+.menu-panel {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  width: min(1220px, 100%);
+  padding: 10px 12px;
+  border-radius: 16px;
+  background: var(--bg-surface);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-soft);
+}
+
+.menu-panel.hidden {
+  display: none;
 }
 
 body.ui-idle,
@@ -291,13 +316,18 @@ body.kiosk-idle #script-card {
   flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: 6px;
   padding: 0;
   background: transparent;
   border: none;
   box-shadow: none;
   width: 100%;
   max-width: 100%;
+}
+
+.menu-panel .dock-row + .dock-row {
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
 }
 
 .dock-row > * {
@@ -310,6 +340,79 @@ body.kiosk-idle #script-card {
 
 .dock-row.compact-trigger {
   padding: 0;
+  gap: 7px;
+}
+
+.dock-cluster {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+
+.dock-sep {
+  display: inline-block;
+  width: 1px;
+  height: 20px;
+  margin: 0 4px;
+  background: var(--border-subtle);
+  flex-shrink: 0;
+}
+
+/* Grouped Playback Controls + Sliders Row */
+.dock-controls-sliders {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 7px;
+}
+
+.dock-playback {
+  width: 100%;
+  justify-content: center;
+}
+
+.sliders-grid {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 7px;
+  min-width: 0;
+}
+
+/* Mobile Category Switcher (hidden on large desktop screens) */
+.menu-tabs {
+  display: none;
+  align-items: center;
+  gap: 5px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.menu-tab-btn {
+  appearance: none;
+  -webkit-appearance: none;
+  flex: 1 1 0;
+  height: 36px;
+  padding: 0 8px;
+  border-radius: 9px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-control);
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.menu-tab-btn.is-active {
+  background: var(--accent-active-bg);
+  color: var(--accent-active-text);
+  border-color: var(--accent-active-bg);
 }
 
 /* Buttons */
@@ -479,22 +582,33 @@ body.kiosk-idle #script-card {
 
 /* Sliders */
 .slider-group {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 6px;
-  height: 32px;
-  padding: 0 9px;
-  border-radius: 8px;
+  gap: 8px;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 9px;
   border: 1px solid var(--border-subtle);
   background: var(--bg-control);
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--text-secondary);
+  min-width: 0;
+}
+
+.slider-label {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .slider-group input[type="range"] {
-  width: 82px;
-  accent-color: var(--text-primary);
+  -webkit-appearance: none;
+  appearance: none;
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 68px;
+  height: 24px;
+  background: transparent;
   cursor: pointer;
   margin: 0;
   touch-action: pan-x;
@@ -502,11 +616,50 @@ body.kiosk-idle #script-card {
   -webkit-user-select: auto;
 }
 
+.slider-group input[type="range"]::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--border-strong);
+}
+
+.slider-group input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: var(--text-primary);
+  border: 1px solid var(--bg-surface-strong);
+  margin-top: -5.5px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
+  transition: transform 100ms ease;
+}
+
+.slider-group input[type="range"]:active::-webkit-slider-thumb {
+  transform: scale(1.16);
+}
+
+.slider-group input[type="range"]::-moz-range-track {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--border-strong);
+}
+
+.slider-group input[type="range"]::-moz-range-thumb {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: var(--text-primary);
+  border: 1px solid var(--bg-surface-strong);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
+}
+
 .slider-val {
-  min-width: 36px;
+  min-width: 38px;
   text-align: right;
   font-variant-numeric: tabular-nums;
   color: var(--text-primary);
+  flex-shrink: 0;
 }
 
 .slider-group .kbd {
@@ -517,6 +670,7 @@ body.kiosk-idle #script-card {
   border-radius: 4px;
   border: 1px solid currentColor;
   line-height: 1;
+  flex-shrink: 0;
 }
 
 /* Region Pills */
@@ -764,8 +918,62 @@ body.touch-device .slider-group .kbd {
   }
 }
 
-/* Mobile / Small Screens */
-@media (max-width: 720px) {
+/* Larger touch targets on tablets & touch laptops */
+body.touch-device .ui-btn {
+  height: 36px;
+  padding: 0 12px;
+  font-size: 12.5px;
+}
+
+body.touch-device .region-btn {
+  height: 34px;
+  padding: 0 11px;
+  font-size: 12px;
+}
+
+body.touch-device .slider-group {
+  height: 38px;
+  padding: 0 12px;
+  font-size: 12px;
+}
+
+body.touch-device .slider-group input[type="range"] {
+  height: 30px;
+}
+
+body.touch-device .slider-group input[type="range"]::-webkit-slider-runnable-track {
+  height: 5px;
+}
+
+body.touch-device .slider-group input[type="range"]::-webkit-slider-thumb {
+  width: 20px;
+  height: 20px;
+  margin-top: -7.5px;
+}
+
+body.touch-device .slider-group input[type="range"]::-moz-range-track {
+  height: 5px;
+}
+
+body.touch-device .slider-group input[type="range"]::-moz-range-thumb {
+  width: 20px;
+  height: 20px;
+}
+
+body.touch-device .ui-dropdown-item {
+  padding: 9px 12px;
+  font-size: 13px;
+}
+
+/* Medium screens: 2x2 sliders grid so each slider stays wide */
+@media (max-width: 1020px) {
+  .sliders-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Mobile / Narrow Screens: Compact Tabbed Glass Drawer in Thumb Zone */
+@media (max-width: 768px) {
   #top-hud {
     top: 10px;
     left: 10px;
@@ -785,18 +993,89 @@ body.touch-device .slider-group .kbd {
     bottom: calc(10px + env(safe-area-inset-bottom, 0px));
     left: 8px;
     right: 8px;
+    gap: 7px;
   }
 
-  .dock-row {
-    padding: 4px 0;
-    gap: 5px;
-    overflow: visible;
+  .menu-panel {
+    width: 100%;
+    padding: 10px;
+    gap: 8px;
+    border-radius: 16px;
+  }
+
+  /* Show only the selected tab section so the map/3D globe stays clearly visible above */
+  .menu-panel .dock-row {
+    display: none;
+    padding-top: 0;
+    border-top: none;
+    gap: 7px;
+  }
+
+  .menu-panel .dock-row + .dock-row {
+    padding-top: 0;
+    border-top: none;
+  }
+
+  .menu-panel .dock-row.is-tab-active {
+    display: flex;
+  }
+
+  .menu-panel .dock-row.dock-controls-sliders.is-tab-active {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .sliders-grid {
+    width: 100%;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 7px;
+  }
+
+  .dock-playback {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    width: 100%;
+    gap: 6px;
+  }
+
+  .menu-tabs {
+    display: flex;
+  }
+
+  .dock-sep {
+    display: none;
+  }
+
+  .dock-cluster {
+    width: 100%;
+    gap: 6px;
   }
 
   .ui-btn {
-    height: 30px;
-    padding: 0 8px;
-    font-size: 11px;
+    height: 36px;
+    padding: 0 11px;
+    font-size: 12px;
+  }
+
+  .compact-trigger .ui-btn {
+    height: 38px;
+    padding: 0 16px;
+    font-size: 13px;
+    border-radius: 10px;
+  }
+
+  .region-btn {
+    height: 34px;
+    padding: 0 11px;
+    font-size: 12px;
+  }
+
+  .ui-input {
+    height: 36px;
+    width: 100%;
+    max-width: 240px;
+    font-size: 13px;
   }
 
   .ui-btn .kbd,
@@ -805,7 +1084,25 @@ body.touch-device .slider-group .kbd {
     display: none;
   }
 
-  .slider-group input[type="range"] {
-    width: 60px;
+  .slider-group {
+    height: 38px;
+    padding: 0 11px;
+    font-size: 12px;
+  }
+
+  .slider-label {
+    min-width: 56px;
+  }
+}
+
+/* Portrait phones: 1 full-width column per slider for ultra-smooth thumb dragging */
+@media (max-width: 520px) {
+  .sliders-grid {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+
+  .slider-label {
+    min-width: 66px;
   }
 }

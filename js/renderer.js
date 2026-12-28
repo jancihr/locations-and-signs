@@ -26,6 +26,8 @@
   // Source textures (HTMLCanvasElement or HTMLImageElement) for indices 0..13
   const textures = new Array(14).fill(null);
 
+  let screenW = window.innerWidth;
+  let screenH = window.innerHeight;
   let viewW = window.innerWidth;
   let viewH = window.innerHeight;
   let dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -133,10 +135,23 @@
   }
 
   function resizeCanvases() {
-    viewW = window.innerWidth;
-    viewH = window.innerHeight;
-    dpr = computeTargetDpr(viewW, viewH);
-    zoomedDims = getCoverDimensions(viewW, viewH, SAL.MAP_WIDTH, SAL.MAP_HEIGHT);
+    screenW = window.innerWidth;
+    screenH = window.innerHeight;
+
+    // On portrait screens in 3D mode, use a full-map 1440x915 landscape source buffer
+    // (same RAM as 780x1688 portrait canvas, 3.4x sharper globe texture & desktop-matched typography)
+    const isPortrait3DSource = highRes3D && screenH > screenW;
+    if (isPortrait3DSource) {
+      viewW = 1440;
+      viewH = Math.round(1440 * (SAL.MAP_HEIGHT / SAL.MAP_WIDTH));
+      dpr = 1;
+      zoomedDims = { x: 0, y: 0, w: viewW, h: viewH };
+    } else {
+      viewW = screenW;
+      viewH = screenH;
+      dpr = computeTargetDpr(viewW, viewH);
+      zoomedDims = getCoverDimensions(viewW, viewH, SAL.MAP_WIDTH, SAL.MAP_HEIGHT);
+    }
     drawVersion++;
 
     const backingW = Math.max(1, Math.round(viewW * dpr));
@@ -832,9 +847,14 @@
 
   // --- High-Resolution Gallery Poster PNG Export ---
   function exportPoster(regionStates, options) {
+    const is3D = Boolean(SAL.Globe3D && SAL.Globe3D.isActive());
+    const outDpr = is3D ? Math.min(window.devicePixelRatio || 1, 2) : dpr;
+    const outLogicalW = is3D ? screenW : viewW;
+    const outLogicalH = is3D ? screenH : viewH;
+
     const outCanvas = document.createElement("canvas");
-    outCanvas.width = Math.max(1, Math.round(viewW * dpr));
-    outCanvas.height = Math.max(1, Math.round(viewH * dpr));
+    outCanvas.width = Math.max(1, Math.round(outLogicalW * outDpr));
+    outCanvas.height = Math.max(1, Math.round(outLogicalH * outDpr));
     const oCtx = outCanvas.getContext("2d");
 
     const bgMap = {
@@ -845,7 +865,6 @@
     oCtx.fillStyle = bgMap[options.theme] || "#ffffff";
     oCtx.fillRect(0, 0, outCanvas.width, outCanvas.height);
 
-    const is3D = Boolean(SAL.Globe3D && SAL.Globe3D.isActive());
     if (is3D && SAL.Globe3D.getCanvas()) {
       SAL.Globe3D.renderFrame();
       oCtx.drawImage(SAL.Globe3D.getCanvas(), 0, 0, outCanvas.width, outCanvas.height);
@@ -867,7 +886,7 @@
     }
 
     oCtx.save();
-    oCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    oCtx.setTransform(outDpr, 0, 0, outDpr, 0, 0);
     oCtx.font = '600 12px "Inter", -apple-system, sans-serif';
     oCtx.fillStyle =
       options.theme === "dark"
@@ -877,8 +896,8 @@
     oCtx.textBaseline = "bottom";
     oCtx.fillText(
       "SIGNS AND LOCATIONS  ·  Zorka Lednárová & Jan Hreno",
-      viewW - 18,
-      viewH - 14,
+      outLogicalW - 18,
+      outLogicalH - 14,
     );
     oCtx.restore();
 
@@ -953,10 +972,14 @@
       dark: "#0c1018",
     };
 
-    // Cap cleanly within 1280x720 & exact multiples of 16 for universal Chrome/macOS H.264 compatibility
-    const rawW = Math.max(16, Math.round(viewW * dpr));
-    const rawH = Math.max(16, Math.round(viewH * dpr));
-    const scaleFactor = Math.min(1, 1280 / rawW, 720 / rawH);
+    // Cap cleanly within 1280x720 (landscape) or 720x1280 (portrait 3D) & exact multiples of 16
+    const is3DRec = Boolean(SAL.Globe3D && SAL.Globe3D.isActive());
+    const recDpr = is3DRec ? Math.min(window.devicePixelRatio || 1, 2) : dpr;
+    const rawW = Math.max(16, Math.round((is3DRec ? screenW : viewW) * recDpr));
+    const rawH = Math.max(16, Math.round((is3DRec ? screenH : viewH) * recDpr));
+    const maxW = rawH > rawW ? 720 : 1280;
+    const maxH = rawH > rawW ? 1280 : 720;
+    const scaleFactor = Math.min(1, maxW / rawW, maxH / rawH);
     const recW = Math.max(16, Math.round((rawW * scaleFactor) / 16) * 16);
     const recH = Math.max(16, Math.round((rawH * scaleFactor) / 16) * 16);
 

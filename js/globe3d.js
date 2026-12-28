@@ -96,6 +96,7 @@
     isAutoPlaying: () => false,
     onRegionClick: () => {},
     onRegionHover: () => {},
+    onRegionMove: () => {},
     onRegionLeave: () => {},
     onUserActivity: () => {},
   };
@@ -620,9 +621,9 @@
   // --- Resize Handling ---
   function computeIdealCamDist(w, h) {
     const aspect = w / Math.max(1, h);
-    // Fit entire sphere comfortably inside narrow portrait phone screens as well as wide desktops
+    // On portrait screens, zoom in boldly so the 3D planet fills ~68-80% of vertical screen height
     if (aspect < 1.0) {
-      return Math.max(3.15, Math.min(9.5, 3.45 / Math.max(0.32, aspect)));
+      return Math.max(3.15, Math.min(4.65, 3.15 + (1.0 - aspect) * 2.1));
     }
     return 3.15;
   }
@@ -635,10 +636,12 @@
     canvas.width = Math.max(1, Math.round(w * dpr));
     canvas.height = Math.max(1, Math.round(h * dpr));
 
+    const aspect = w / Math.max(1, h);
     const prevBase = baseCamDist;
     const nextBase = computeIdealCamDist(w, h);
     baseCamDist = nextBase;
-    maxCamDist = Math.max(5.5, nextBase * 1.65);
+    // Allow pinching out far enough to see the whole sphere with margins even on narrow portrait phones
+    maxCamDist = Math.max(6.0, 3.6 / Math.max(0.32, aspect));
 
     // Keep user's relative zoom ratio across orientation changes, or snap to ideal distance
     if (prevBase > 0) {
@@ -780,10 +783,12 @@
       if (nextRegion !== hoveredRegionIdx) {
         hoveredRegionIdx = nextRegion;
         if (nextRegion >= 0) {
-          callbacks.onRegionHover(nextRegion);
+          callbacks.onRegionHover(nextRegion, e.clientX);
         } else {
           callbacks.onRegionLeave();
         }
+      } else if (nextRegion >= 0) {
+        callbacks.onRegionMove(e.clientX);
       }
       updateCursor();
     });
@@ -813,7 +818,7 @@
           const { zoomedDims } = dims;
           const mapScreenX = zoomedDims.x + hit.u * zoomedDims.w;
           const mapScreenY = zoomedDims.y + hit.v * zoomedDims.h;
-          callbacks.onRegionClick(hit.regionIdx, mapScreenX, mapScreenY);
+          callbacks.onRegionClick(hit.regionIdx, mapScreenX, mapScreenY, e.clientX);
         }
       }
 

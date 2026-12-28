@@ -12,6 +12,10 @@
     );
   }
 
+  function isPortraitScreen() {
+    return window.innerHeight > window.innerWidth * 1.1;
+  }
+
   function stripShortcutTag(text) {
     return (text || "").replace(/\s*\[[^\]]+\]\s*$/, "");
   }
@@ -55,6 +59,7 @@
     galleryMode: false,
     is3DMode: false,
     isMenuVisible: false,
+    activeMenuTab: "sliders", // "sliders" | "audio" | "visuals" | "scripts" (mobile tabbed drawer)
     isAutoPlaying: false,
     isMelodyPlaying: false,
     openDropdown: null, // "melody" | "instrument" | "scale" | "text" | "font" | "color" | "theme" | "origin" | "record" | null
@@ -397,11 +402,27 @@
 
   function syncToolbarStates() {
     dom.menuToggleBtn.classList.toggle("is-active", state.isMenuVisible);
-    dom.controlsRow.classList.toggle("hidden", !state.isMenuVisible);
-    if (dom.visualsRow) {
-      dom.visualsRow.classList.toggle("hidden", !state.isMenuVisible);
+    if (dom.menuPanel) {
+      dom.menuPanel.classList.toggle("hidden", !state.isMenuVisible);
     }
-    dom.regionsRow.classList.toggle("hidden", !state.isMenuVisible);
+    const tabRows = [
+      ["sliders", dom.slidersRow],
+      ["audio", dom.controlsRow],
+      ["visuals", dom.visualsRow],
+      ["scripts", dom.regionsRow],
+    ];
+    for (const [tabKey, rowEl] of tabRows) {
+      if (rowEl) {
+        rowEl.classList.toggle("is-tab-active", state.activeMenuTab === tabKey);
+      }
+    }
+    if (dom.menuTabButtons) {
+      for (const btn of dom.menuTabButtons) {
+        const active = btn.dataset.menuTab === state.activeMenuTab;
+        btn.classList.toggle("is-active", active);
+        btn.setAttribute("aria-selected", String(active));
+      }
+    }
 
     dom.autoplayBtn.classList.toggle("is-active", state.isAutoPlaying);
     syncAllDropdowns();
@@ -488,6 +509,19 @@
     dom.customTextInput.placeholder = t("customPlaceholder");
     if (dom.globeLoaderText) {
       dom.globeLoaderText.textContent = t("toast3dLoading");
+    }
+
+    if (dom.menuTabButtons) {
+      const tabLabelMap = {
+        sliders: t("tabSliders"),
+        audio: t("tabAudio"),
+        visuals: t("tabVisuals"),
+        scripts: t("tabScripts"),
+      };
+      for (const btn of dom.menuTabButtons) {
+        const key = btn.dataset.menuTab;
+        if (tabLabelMap[key]) btn.textContent = tabLabelMap[key];
+      }
     }
 
     // Re-render all 8 unified upward custom dropdowns
@@ -912,9 +946,17 @@
   }
 
   // --- Cultural Script Hover Card ---
-  function showScriptCard(regionIndex, autoHideMs = null) {
+  function updateScriptCardSide(clientX) {
+    if (!dom.topHud || typeof clientX !== "number") return;
+    dom.topHud.classList.toggle("card-right", clientX < window.innerWidth * 0.5);
+  }
+
+  function showScriptCard(regionIndex, autoHideMs = null, pointerX = null) {
     if (isTouchDevice() || state.originMode === "random") return;
     if (regionIndex < 0 || regionIndex >= SAL.REGIONS.length) return;
+    if (typeof pointerX === "number") {
+      updateScriptCardSide(pointerX);
+    }
     if (hoverHideTimer) {
       clearTimeout(hoverHideTimer);
       hoverHideTimer = null;
@@ -1284,6 +1326,7 @@
       fromMapClick = false,
       clientX = null,
       clientY = null,
+      screenClientX = null,
       durationSec = null,
       reverseOnToggle = false,
       overrideFreq = null,
@@ -1375,7 +1418,11 @@
           color: getRegionDisplayColor(targetIndex),
         });
       }
-      showScriptCard(targetIndex);
+      showScriptCard(
+        targetIndex,
+        null,
+        typeof screenClientX === "number" ? screenClientX : clientX,
+      );
     } else {
       // Triggered from menu button, keyboard shortcut, autorun, or melody
       const isOverlay = targetIndex >= 12;
@@ -1478,7 +1525,10 @@
           return;
         }
         state.is3DMode = true;
-        SAL.Renderer.setHighResMode(true);
+        const prevDims = SAL.Renderer.getDimensions();
+        if (SAL.Renderer.setHighResMode(true)) {
+          remapRegionsToNewDimensions(prevDims, SAL.Renderer.getDimensions());
+        }
         syncToolbarStates();
         await regenerateTexturesAndRepaint(false, true, true);
         if (SAL.Globe3D.isActive()) {
@@ -1494,7 +1544,10 @@
       state.is3DMode = false;
       document.body.classList.remove("mode-3d");
       if (SAL.Globe3D) SAL.Globe3D.setActive(false);
-      SAL.Renderer.setHighResMode(false);
+      const prevDims = SAL.Renderer.getDimensions();
+      if (SAL.Renderer.setHighResMode(false)) {
+        remapRegionsToNewDimensions(prevDims, SAL.Renderer.getDimensions());
+      }
       showToast(t("toast3dOff"), 1600);
       regenerateTexturesAndRepaint(false, true, true);
     }
@@ -1582,6 +1635,9 @@
 
   function setTextMode(mode) {
     state.textMode = mode;
+    if (mode === "custom") {
+      state.activeMenuTab = "visuals";
+    }
     syncToolbarStates();
     if (mode === "custom") {
       dom.customTextInput.focus();
@@ -2063,24 +2119,28 @@
   }
 
   // --- Window Resize (preserves colors and proportional origins) ---
-  function handleResize() {
-    applyTouchDeviceClass();
-    if (isTouchDevice() && dom.scriptCard) {
-      dom.scriptCard.classList.remove("visible");
-    }
-    const prevDims = SAL.Renderer.getDimensions();
-    const prevW = prevDims.viewW || 1;
-    const prevH = prevDims.viewH || 1;
-
-    SAL.Renderer.resizeCanvases();
-    const nextDims = SAL.Renderer.getDimensions();
+  function remapRegionsToNewDimensions(prevDims, nextDims) {
+    const prevZ = prevDims.zoomedDims || {
+      x: 0,
+      y: 0,
+      w: prevDims.viewW || 1,
+      h: prevDims.viewH || 1,
+    };
+    const nextZ = nextDims.zoomedDims || {
+      x: 0,
+      y: 0,
+      w: nextDims.viewW || 1,
+      h: nextDims.viewH || 1,
+    };
+    const pw = prevZ.w || 1;
+    const ph = prevZ.h || 1;
+    const nw = nextZ.w || 1;
+    const nh = nextZ.h || 1;
 
     for (let i = 0; i < 14; i++) {
       const r = state.regions[i];
-      const relX = r.clickX / prevW;
-      const relY = r.clickY / prevH;
-      r.clickX = Math.round(relX * nextDims.viewW);
-      r.clickY = Math.round(relY * nextDims.viewH);
+      r.clickX = Math.round(((r.clickX - prevZ.x) / pw) * nw + nextZ.x);
+      r.clickY = Math.round(((r.clickY - prevZ.y) / ph) * nh + nextZ.y);
       const oldMax = r.maxRadius || 1;
       r.maxRadius = computeMaxRadius(r.clickX, r.clickY);
       if (r.phase === "shown") {
@@ -2092,13 +2152,24 @@
         for (let wIdx = 0; wIdx < r.waves.length; wIdx++) {
           const w = r.waves[wIdx];
           const wOldMax = w.maxRadius || 1;
-          w.x = Math.round((w.x / prevW) * nextDims.viewW);
-          w.y = Math.round((w.y / prevH) * nextDims.viewH);
+          w.x = Math.round(((w.x - prevZ.x) / pw) * nw + nextZ.x);
+          w.y = Math.round(((w.y - prevZ.y) / ph) * nh + nextZ.y);
           w.maxRadius = computeMaxRadius(w.x, w.y);
           w.radius = (w.radius / wOldMax) * w.maxRadius;
         }
       }
     }
+  }
+
+  function handleResize() {
+    applyTouchDeviceClass();
+    if (isTouchDevice() && dom.scriptCard) {
+      dom.scriptCard.classList.remove("visible");
+    }
+    const prevDims = SAL.Renderer.getDimensions();
+    SAL.Renderer.resizeCanvases();
+    const nextDims = SAL.Renderer.getDimensions();
+    remapRegionsToNewDimensions(prevDims, nextDims);
 
     // Regenerate textures at new viewport size WITHOUT wiping random colors!
     regenerateTexturesAndRepaint(false, true);
@@ -2142,7 +2213,13 @@
       const path = e.target.closest("path[data-region]");
       if (!path) return;
       const idx = parseInt(path.dataset.region, 10);
-      if (!Number.isNaN(idx)) showScriptCard(idx);
+      if (!Number.isNaN(idx)) showScriptCard(idx, null, e.clientX);
+    });
+
+    dom.mapSvg.addEventListener("pointermove", (e) => {
+      const path = e.target.closest("path[data-region]");
+      if (!path) return;
+      updateScriptCardSide(e.clientX);
     });
 
     dom.mapSvg.addEventListener("pointerout", (e) => {
@@ -2271,29 +2348,48 @@
       }
     });
 
+    // Mobile / narrow-screen menu category tabs
+    if (dom.menuTabButtons) {
+      dom.menuTabButtons.forEach((btn) => {
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const tab = btn.dataset.menuTab;
+          if (!tab) return;
+          state.activeMenuTab = tab;
+          closeAllDropdowns();
+          syncToolbarStates();
+          resetIdleTimer();
+        });
+      });
+    }
+
     // Sliders (fixed base-10 parsing + live input & change listeners)
-    dom.volumeSlider.addEventListener("input", (e) =>
-      updateVolumeFromSlider(e.target.value),
-    );
+    dom.volumeSlider.addEventListener("input", (e) => {
+      updateVolumeFromSlider(e.target.value);
+      resetIdleTimer();
+    });
     dom.volumeSlider.addEventListener("change", (e) =>
       updateVolumeFromSlider(e.target.value),
     );
-    dom.speedSlider.addEventListener("input", (e) =>
-      updateSpeedFromSlider(e.target.value),
-    );
+    dom.speedSlider.addEventListener("input", (e) => {
+      updateSpeedFromSlider(e.target.value);
+      resetIdleTimer();
+    });
     dom.speedSlider.addEventListener("change", (e) =>
       updateSpeedFromSlider(e.target.value),
     );
-    dom.fontSlider.addEventListener("input", (e) =>
-      updateFontSizeFromSlider(e.target.value, false),
-    );
+    dom.fontSlider.addEventListener("input", (e) => {
+      updateFontSizeFromSlider(e.target.value, false);
+      resetIdleTimer();
+    });
     dom.fontSlider.addEventListener("change", (e) =>
       updateFontSizeFromSlider(e.target.value, true),
     );
     if (dom.fadeSlider) {
-      dom.fadeSlider.addEventListener("input", (e) =>
-        updateFadeSpeedFromSlider(e.target.value),
-      );
+      dom.fadeSlider.addEventListener("input", (e) => {
+        updateFadeSpeedFromSlider(e.target.value);
+        resetIdleTimer();
+      });
       dom.fadeSlider.addEventListener("change", (e) =>
         updateFadeSpeedFromSlider(e.target.value),
       );
@@ -2566,11 +2662,14 @@
 
   function cacheDom() {
     dom.mapSvg = document.getElementById("map-svg");
+    dom.menuPanel = document.getElementById("menu-panel");
     dom.menuToggleBtn = document.getElementById("menu-toggle-btn");
     dom.mode3dBtn = document.getElementById("mode-3d-btn");
+    dom.slidersRow = document.getElementById("sliders-container");
     dom.controlsRow = document.getElementById("controls-container");
     dom.visualsRow = document.getElementById("visuals-container");
     dom.regionsRow = document.getElementById("regions-container");
+    dom.menuTabButtons = Array.from(document.querySelectorAll("[data-menu-tab]"));
 
     dom.infoBtn = document.getElementById("help-btn");
     dom.autoplayBtn = document.getElementById("autoplay-btn");
@@ -2637,6 +2736,7 @@
     dom.fadeLabel = document.getElementById("fade-title-label");
     dom.fadeVal = document.getElementById("fade-val");
 
+    dom.topHud = document.getElementById("top-hud");
     dom.scriptCard = document.getElementById("script-card");
     dom.cardSwatch = document.getElementById("card-swatch");
     dom.cardTitle = document.getElementById("card-title");
@@ -2680,18 +2780,43 @@
         getTheme: () => state.theme,
         getRegionStates: () => state.regions,
         isAutoPlaying: () => state.isAutoPlaying,
-        onRegionClick: (idx, mapScreenX, mapScreenY) => {
+        onRegionClick: (idx, mapScreenX, mapScreenY, screenClientX) => {
           triggerRegion(idx, {
             fromMapClick: true,
             clientX: mapScreenX,
             clientY: mapScreenY,
+            screenClientX,
           });
         },
-        onRegionHover: (idx) => showScriptCard(idx),
+        onRegionHover: (idx, screenClientX) =>
+          showScriptCard(idx, null, screenClientX),
+        onRegionMove: (screenClientX) => updateScriptCardSide(screenClientX),
         onRegionLeave: () => scheduleHideScriptCard(),
         onUserActivity: () => resetIdleTimer(),
       });
     }
+    // On portrait screens, launch directly into the zoomed-in 3D globe so vertical space is filled
+    if (isPortraitScreen() && SAL.Globe3D) {
+      document.body.classList.add("mode-3d");
+      if (SAL.Globe3D.setActive(true)) {
+        state.is3DMode = true;
+        SAL.Renderer.setHighResMode(true);
+      } else {
+        document.body.classList.remove("mode-3d");
+      }
+    }
+
+    // Show region borders immediately on startup
+    const bordersOrigin = calculateDefaultOrigin(12);
+    state.regions[12].clickX = bordersOrigin.x;
+    state.regions[12].clickY = bordersOrigin.y;
+    state.regions[12].maxRadius = computeMaxRadius(
+      bordersOrigin.x,
+      bordersOrigin.y,
+    );
+    state.regions[12].radius = state.regions[12].maxRadius;
+    state.regions[12].phase = "shown";
+
     if (state.originMode === "predefined") {
       originAlphas.fill(1);
       SAL.Renderer.setOriginsOpacities(originAlphas, state.activeColors);
@@ -2704,6 +2829,9 @@
 
     // Single clean initial generation (eliminates previous double startup generation)
     await regenerateTexturesAndRepaint(false, false);
+    if (state.is3DMode && SAL.Globe3D && SAL.Globe3D.isActive()) {
+      SAL.Globe3D.renderFrame();
+    }
 
     // Arm sound (unlocks smoothly on first user interaction)
     SAL.Audio.setVolume(state.volume / 100);

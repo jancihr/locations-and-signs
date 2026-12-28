@@ -42,192 +42,217 @@
 
     <!-- Bottom Floating Control Dock -->
     <nav id="menu-bar" aria-label="Map Controls">
-      <!-- Expanded Row 1: Playback, Speed, Melodies & Audio -->
-      <div id="controls-container" class="dock-row hidden">
-        <button id="autoplay-btn" type="button" class="ui-btn">
-          <span class="btn-label">Autorun</span><span class="kbd">A</span>
-        </button>
-        <button id="pause-btn" type="button" class="ui-btn">
-          <span class="btn-label">Pause</span><span class="kbd">␣</span>
-        </button>
-        <button id="reset-btn" type="button" class="ui-btn">
-          <span class="btn-label">Clear</span><span class="kbd">C</span>
-        </button>
-        <label id="speed-group" class="slider-group">
-          <span id="speed-title-label">Speed</span>
-          <input type="range" id="speed-slider" min="0" max="100" step="1" value="22" />
-          <span id="speed-val" class="slider-val">0.25×</span>
-          <span class="kbd">←→</span>
-        </label>
+      <!-- Unified Frosted-Glass Control Panel (4 grouped rows on desktop, tabbed on narrow screens) -->
+      <div id="menu-panel" class="menu-panel hidden">
+        <!-- Row 1: Playback Controls & All 4 Sliders -->
+        <div id="sliders-container" class="dock-row dock-controls-sliders is-tab-active" data-tab="sliders">
+          <div class="dock-cluster dock-playback">
+            <button id="autoplay-btn" type="button" class="ui-btn">
+              <span class="btn-label">Autorun</span><span class="kbd">A</span>
+            </button>
+            <button id="pause-btn" type="button" class="ui-btn">
+              <span class="btn-label">Pause</span><span class="kbd">␣</span>
+            </button>
+            <button id="reset-btn" type="button" class="ui-btn">
+              <span class="btn-label">Clear</span><span class="kbd">C</span>
+            </button>
+            <div id="origin-mode-dropdown" class="ui-dropdown">
+              <button id="origin-mode-btn" type="button" class="ui-btn" aria-haspopup="listbox" aria-expanded="false">
+                <span class="btn-label">Origin: Home</span>
+                <span class="dropdown-caret" aria-hidden="true">▾</span>
+                <span class="kbd">H</span>
+              </button>
+              <div id="origin-mode-menu" class="ui-dropdown-menu hidden" role="listbox" aria-label="Origin Mode"></div>
+            </div>
+            <button id="fullscreen-btn" type="button" class="ui-btn">
+              <span class="btn-label">Fullscreen</span><span class="kbd">Z</span>
+            </button>
+          </div>
+          <div class="sliders-grid">
+            <label id="speed-group" class="slider-group">
+              <span id="speed-title-label" class="slider-label">Speed</span>
+              <input type="range" id="speed-slider" min="0" max="100" step="1" value="22" />
+              <span id="speed-val" class="slider-val">0.25×</span>
+              <span class="kbd">←→</span>
+            </label>
+            <label id="fade-group" class="slider-group">
+              <span id="fade-title-label" class="slider-label">Fade</span>
+              <input type="range" id="fade-slider" min="1" max="21" step="1" value="15" />
+              <span id="fade-val" class="slider-val">15s</span>
+              <span class="kbd">E</span>
+            </label>
+            <label id="font-group" class="slider-group">
+              <span id="font-title-label" class="slider-label">Size</span>
+              <input type="range" id="font-slider" min="8" max="44" step="1" value="32" />
+              <span id="font-val" class="slider-val">32px</span>
+              <span class="kbd">↑↓</span>
+            </label>
+            <label id="volume-group" class="slider-group">
+              <span id="volume-title-label" class="slider-label">Vol</span>
+              <input type="range" id="volume-slider" min="0" max="100" step="1" value="80" />
+              <span id="volume-val" class="slider-val">80%</span>
+              <span class="kbd">-+</span>
+            </label>
+          </div>
+        </div>
 
-        <div id="melody-dropdown" class="ui-dropdown">
-          <button id="melody-btn" type="button" class="ui-btn" aria-haspopup="listbox" aria-expanded="false">
-            <span class="btn-label">Melody: Off</span>
-            <span class="dropdown-caret" aria-hidden="true">▾</span>
-            <span class="kbd">Y</span>
-          </button>
-          <div id="melody-menu" class="ui-dropdown-menu hidden" role="listbox" aria-label="Melody"></div>
+        <!-- Row 2: Audio (Sound, Melody, Instrument, Scale) -->
+        <div id="controls-container" class="dock-row" data-tab="audio">
+          <div class="dock-cluster">
+            <button id="sound-btn" type="button" class="ui-btn">
+              <span class="btn-label">Sound</span><span class="kbd">S</span>
+            </button>
+            <div id="melody-dropdown" class="ui-dropdown">
+              <button id="melody-btn" type="button" class="ui-btn" aria-haspopup="listbox" aria-expanded="false">
+                <span class="btn-label">Melody: Off</span>
+                <span class="dropdown-caret" aria-hidden="true">▾</span>
+                <span class="kbd">Y</span>
+              </button>
+              <div id="melody-menu" class="ui-dropdown-menu hidden" role="listbox" aria-label="Melody"></div>
+            </div>
+            <div id="instrument-dropdown" class="ui-dropdown">
+              <button id="instrument-btn" type="button" class="ui-btn" aria-haspopup="listbox" aria-expanded="false">
+                <span class="btn-label">Sound: Ethereal</span>
+                <span class="dropdown-caret" aria-hidden="true">▾</span>
+                <span class="kbd">N</span>
+              </button>
+              <div id="instrument-menu" class="ui-dropdown-menu hidden" role="listbox" aria-label="Instrument"></div>
+            </div>
+            <div id="scale-dropdown" class="ui-dropdown">
+              <button id="scale-btn" type="button" class="ui-btn" aria-haspopup="listbox" aria-expanded="false">
+                <span class="btn-label">Scale: C Major</span>
+                <span class="dropdown-caret" aria-hidden="true">▾</span>
+                <span class="kbd">K</span>
+              </button>
+              <div id="scale-menu" class="ui-dropdown-menu hidden" role="listbox" aria-label="Scale"></div>
+            </div>
+          </div>
         </div>
-        <button id="sound-btn" type="button" class="ui-btn">
-          <span class="btn-label">Sound</span><span class="kbd">S</span>
-        </button>
-        <div id="instrument-dropdown" class="ui-dropdown">
-          <button id="instrument-btn" type="button" class="ui-btn" aria-haspopup="listbox" aria-expanded="false">
-            <span class="btn-label">Sound: Ethereal</span>
-            <span class="dropdown-caret" aria-hidden="true">▾</span>
-            <span class="kbd">N</span>
-          </button>
-          <div id="instrument-menu" class="ui-dropdown-menu hidden" role="listbox" aria-label="Instrument"></div>
-        </div>
-        <div id="scale-dropdown" class="ui-dropdown">
-          <button id="scale-btn" type="button" class="ui-btn" aria-haspopup="listbox" aria-expanded="false">
-            <span class="btn-label">Scale: C Major</span>
-            <span class="dropdown-caret" aria-hidden="true">▾</span>
-            <span class="kbd">K</span>
-          </button>
-          <div id="scale-menu" class="ui-dropdown-menu hidden" role="listbox" aria-label="Scale"></div>
-        </div>
-        <label id="volume-group" class="slider-group">
-          <span id="volume-title-label">Vol</span>
-          <input type="range" id="volume-slider" min="0" max="100" step="1" value="80" />
-          <span id="volume-val" class="slider-val">80%</span>
-          <span class="kbd">-+</span>
-        </label>
-      </div>
 
-      <!-- Expanded Row 2: Typography, Visuals, Effects & App Utilities -->
-      <div id="visuals-container" class="dock-row hidden">
-        <div id="text-mode-dropdown" class="ui-dropdown">
-          <button id="text-mode-btn" type="button" class="ui-btn" aria-haspopup="listbox" aria-expanded="false">
-            <span class="btn-label">Text: Random Letters</span>
-            <span class="dropdown-caret" aria-hidden="true">▾</span>
-            <span class="kbd">T</span>
-          </button>
-          <div id="text-mode-menu" class="ui-dropdown-menu hidden" role="listbox" aria-label="Text Mode"></div>
+        <!-- Row 3: Look, Map Layers & Export / App Utilities -->
+        <div id="visuals-container" class="dock-row" data-tab="visuals">
+          <div class="dock-cluster">
+            <div id="text-mode-dropdown" class="ui-dropdown">
+              <button id="text-mode-btn" type="button" class="ui-btn" aria-haspopup="listbox" aria-expanded="false">
+                <span class="btn-label">Text: Random Letters</span>
+                <span class="dropdown-caret" aria-hidden="true">▾</span>
+                <span class="kbd">T</span>
+              </button>
+              <div id="text-mode-menu" class="ui-dropdown-menu hidden" role="listbox" aria-label="Text Mode"></div>
+            </div>
+            <input
+              type="text"
+              id="custom-text-input"
+              class="ui-input hidden"
+              maxlength="32"
+              placeholder="Type your word…"
+              aria-label="Custom text"
+            />
+            <button id="replant-btn" type="button" class="ui-btn">
+              <span class="btn-label">Replant</span><span class="kbd">R</span>
+            </button>
+            <div id="font-family-dropdown" class="ui-dropdown">
+              <button id="font-family-btn" type="button" class="ui-btn" aria-haspopup="listbox" aria-expanded="false">
+                <span class="btn-label">Font: Sans Serif</span>
+                <span class="dropdown-caret" aria-hidden="true">▾</span>
+                <span class="kbd">F</span>
+              </button>
+              <div id="font-family-menu" class="ui-dropdown-menu hidden" role="listbox" aria-label="Font Family"></div>
+            </div>
+            <div id="color-mode-dropdown" class="ui-dropdown">
+              <button id="color-mode-btn" type="button" class="ui-btn" aria-haspopup="listbox" aria-expanded="false">
+                <span class="btn-label">Colors: Cultural</span>
+                <span class="dropdown-caret" aria-hidden="true">▾</span>
+                <span class="kbd">U</span>
+              </button>
+              <div id="color-mode-menu" class="ui-dropdown-menu hidden" role="listbox" aria-label="Colors"></div>
+            </div>
+            <div id="theme-dropdown" class="ui-dropdown">
+              <button id="theme-btn" type="button" class="ui-btn" aria-haspopup="listbox" aria-expanded="false">
+                <span class="btn-label">Paper: Night</span>
+                <span class="dropdown-caret" aria-hidden="true">▾</span>
+                <span class="kbd">W</span>
+              </button>
+              <div id="theme-menu" class="ui-dropdown-menu hidden" role="listbox" aria-label="Paper Theme"></div>
+            </div>
+            <button id="borders-link" type="button" class="ui-btn" title="Shortcut: B">
+              <span class="btn-label">Borders</span><span class="kbd">B</span>
+            </button>
+            <button id="regions-link" type="button" class="ui-btn" title="Shortcut: G">
+              <span class="btn-label">Regions</span><span class="kbd">G</span>
+            </button>
+          </div>
+          <span class="dock-sep" aria-hidden="true"></span>
+          <div class="dock-cluster">
+            <button id="save-btn" type="button" class="ui-btn">
+              <span class="btn-label">Save PNG</span><span class="kbd">X</span>
+            </button>
+            <div id="record-dropdown" class="ui-dropdown">
+              <button id="record-btn" type="button" class="ui-btn" aria-haspopup="listbox" aria-expanded="false">
+                <span class="btn-label">Video: 5s</span>
+                <span class="dropdown-caret" aria-hidden="true">▾</span>
+                <span class="kbd">V</span>
+              </button>
+              <div id="record-menu" class="ui-dropdown-menu hidden" role="listbox" aria-label="Video Duration"></div>
+            </div>
+            <button id="lang-btn" type="button" class="ui-btn" aria-label="Switch Language">
+              <span class="btn-label">EN</span><span class="kbd">L</span>
+            </button>
+            <button id="help-btn" type="button" class="ui-btn">
+              <span class="btn-label">Info</span><span class="kbd">I</span>
+            </button>
+          </div>
         </div>
-        <input
-          type="text"
-          id="custom-text-input"
-          class="ui-input hidden"
-          maxlength="32"
-          placeholder="Type your word…"
-          aria-label="Custom text"
-        />
-        <button id="replant-btn" type="button" class="ui-btn">
-          <span class="btn-label">Replant</span><span class="kbd">R</span>
-        </button>
-        <div id="font-family-dropdown" class="ui-dropdown">
-          <button id="font-family-btn" type="button" class="ui-btn" aria-haspopup="listbox" aria-expanded="false">
-            <span class="btn-label">Font: Sans Serif</span>
-            <span class="dropdown-caret" aria-hidden="true">▾</span>
-            <span class="kbd">F</span>
-          </button>
-          <div id="font-family-menu" class="ui-dropdown-menu hidden" role="listbox" aria-label="Font Family"></div>
-        </div>
-        <label id="font-group" class="slider-group">
-          <span id="font-title-label">Size</span>
-          <input type="range" id="font-slider" min="8" max="44" step="1" value="32" />
-          <span id="font-val" class="slider-val">32px</span>
-          <span class="kbd">↑↓</span>
-        </label>
 
-        <div id="color-mode-dropdown" class="ui-dropdown">
-          <button id="color-mode-btn" type="button" class="ui-btn" aria-haspopup="listbox" aria-expanded="false">
-            <span class="btn-label">Colors: Cultural</span>
-            <span class="dropdown-caret" aria-hidden="true">▾</span>
-            <span class="kbd">U</span>
-          </button>
-          <div id="color-mode-menu" class="ui-dropdown-menu hidden" role="listbox" aria-label="Colors"></div>
+        <!-- Row 4: 12 Script Pills -->
+        <div id="regions-container" class="dock-row dock-regions" data-tab="scripts">
+          <div class="dock-cluster dock-scripts">
+            <button id="ara-link" type="button" class="region-btn" title="Shortcut: 1">
+              <span class="btn-label">Arabic</span><span class="kbd">1</span>
+            </button>
+            <button id="arm-link" type="button" class="region-btn" title="Shortcut: 2">
+              <span class="btn-label">Armenian</span><span class="kbd">2</span>
+            </button>
+            <button id="san-link" type="button" class="region-btn" title="Shortcut: 3">
+              <span class="btn-label">Brahmic</span><span class="kbd">3</span>
+            </button>
+            <button id="chi-link" type="button" class="region-btn" title="Shortcut: 4">
+              <span class="btn-label">Chinese</span><span class="kbd">4</span>
+            </button>
+            <button id="cyr-link" type="button" class="region-btn" title="Shortcut: 5">
+              <span class="btn-label">Cyrillic</span><span class="kbd">5</span>
+            </button>
+            <button id="eth-link" type="button" class="region-btn" title="Shortcut: 6">
+              <span class="btn-label">Ethiopian</span><span class="kbd">6</span>
+            </button>
+            <button id="geo-link" type="button" class="region-btn" title="Shortcut: 7">
+              <span class="btn-label">Georgian</span><span class="kbd">7</span>
+            </button>
+            <button id="gre-link" type="button" class="region-btn" title="Shortcut: 8">
+              <span class="btn-label">Greek</span><span class="kbd">8</span>
+            </button>
+            <button id="heb-link" type="button" class="region-btn" title="Shortcut: 9">
+              <span class="btn-label">Hebrew</span><span class="kbd">9</span>
+            </button>
+            <button id="jap-link" type="button" class="region-btn" title="Shortcut: 0">
+              <span class="btn-label">Japanese</span><span class="kbd">0</span>
+            </button>
+            <button id="kor-link" type="button" class="region-btn" title="Shortcut: O">
+              <span class="btn-label">Korean</span><span class="kbd">O</span>
+            </button>
+            <button id="lat-link" type="button" class="region-btn" title="Shortcut: P">
+              <span class="btn-label">Latin</span><span class="kbd">P</span>
+            </button>
+          </div>
         </div>
-        <div id="theme-dropdown" class="ui-dropdown">
-          <button id="theme-btn" type="button" class="ui-btn" aria-haspopup="listbox" aria-expanded="false">
-            <span class="btn-label">Paper: Night</span>
-            <span class="dropdown-caret" aria-hidden="true">▾</span>
-            <span class="kbd">W</span>
-          </button>
-          <div id="theme-menu" class="ui-dropdown-menu hidden" role="listbox" aria-label="Paper Theme"></div>
-        </div>
-        <div id="origin-mode-dropdown" class="ui-dropdown">
-          <button id="origin-mode-btn" type="button" class="ui-btn" aria-haspopup="listbox" aria-expanded="false">
-            <span class="btn-label">Origin: Home</span>
-            <span class="dropdown-caret" aria-hidden="true">▾</span>
-            <span class="kbd">H</span>
-          </button>
-          <div id="origin-mode-menu" class="ui-dropdown-menu hidden" role="listbox" aria-label="Origin Mode"></div>
-        </div>
-        <label id="fade-group" class="slider-group">
-          <span id="fade-title-label">Fade</span>
-          <input type="range" id="fade-slider" min="1" max="21" step="1" value="15" />
-          <span id="fade-val" class="slider-val">15s</span>
-          <span class="kbd">E</span>
-        </label>
 
-        <button id="save-btn" type="button" class="ui-btn">
-          <span class="btn-label">Save PNG</span><span class="kbd">X</span>
-        </button>
-        <div id="record-dropdown" class="ui-dropdown">
-          <button id="record-btn" type="button" class="ui-btn" aria-haspopup="listbox" aria-expanded="false">
-            <span class="btn-label">Video: 5s</span>
-            <span class="dropdown-caret" aria-hidden="true">▾</span>
-            <span class="kbd">V</span>
-          </button>
-          <div id="record-menu" class="ui-dropdown-menu hidden" role="listbox" aria-label="Video Duration"></div>
+        <!-- Mobile / Narrow-Screen Category Switcher (thumb zone) -->
+        <div id="menu-tabs" class="menu-tabs" role="tablist" aria-label="Menu sections">
+          <button type="button" class="menu-tab-btn is-active" role="tab" data-menu-tab="sliders" aria-selected="true">Controls</button>
+          <button type="button" class="menu-tab-btn" role="tab" data-menu-tab="audio" aria-selected="false">Sound</button>
+          <button type="button" class="menu-tab-btn" role="tab" data-menu-tab="visuals" aria-selected="false">Look</button>
+          <button type="button" class="menu-tab-btn" role="tab" data-menu-tab="scripts" aria-selected="false">Scripts</button>
         </div>
-        <button id="fullscreen-btn" type="button" class="ui-btn">
-          <span class="btn-label">Fullscreen</span><span class="kbd">Z</span>
-        </button>
-        <button id="lang-btn" type="button" class="ui-btn" aria-label="Switch Language">
-          <span class="btn-label">EN</span><span class="kbd">L</span>
-        </button>
-        <button id="help-btn" type="button" class="ui-btn">
-          <span class="btn-label">Info</span><span class="kbd">I</span>
-        </button>
-      </div>
-
-      <!-- Expanded Row 3: Map Layers & 12 Script Pills -->
-      <div id="regions-container" class="dock-row hidden">
-        <button id="borders-link" type="button" class="ui-btn" title="Shortcut: B">
-          <span class="btn-label">Borders</span><span class="kbd">B</span>
-        </button>
-        <button id="regions-link" type="button" class="ui-btn" title="Shortcut: G">
-          <span class="btn-label">Regions</span><span class="kbd">G</span>
-        </button>
-        <button id="ara-link" type="button" class="region-btn" title="Shortcut: 1">
-          <span class="btn-label">Arabic</span><span class="kbd">1</span>
-        </button>
-        <button id="arm-link" type="button" class="region-btn" title="Shortcut: 2">
-          <span class="btn-label">Armenian</span><span class="kbd">2</span>
-        </button>
-        <button id="san-link" type="button" class="region-btn" title="Shortcut: 3">
-          <span class="btn-label">Brahmic</span><span class="kbd">3</span>
-        </button>
-        <button id="chi-link" type="button" class="region-btn" title="Shortcut: 4">
-          <span class="btn-label">Chinese</span><span class="kbd">4</span>
-        </button>
-        <button id="cyr-link" type="button" class="region-btn" title="Shortcut: 5">
-          <span class="btn-label">Cyrillic</span><span class="kbd">5</span>
-        </button>
-        <button id="eth-link" type="button" class="region-btn" title="Shortcut: 6">
-          <span class="btn-label">Ethiopian</span><span class="kbd">6</span>
-        </button>
-        <button id="geo-link" type="button" class="region-btn" title="Shortcut: 7">
-          <span class="btn-label">Georgian</span><span class="kbd">7</span>
-        </button>
-        <button id="gre-link" type="button" class="region-btn" title="Shortcut: 8">
-          <span class="btn-label">Greek</span><span class="kbd">8</span>
-        </button>
-        <button id="heb-link" type="button" class="region-btn" title="Shortcut: 9">
-          <span class="btn-label">Hebrew</span><span class="kbd">9</span>
-        </button>
-        <button id="jap-link" type="button" class="region-btn" title="Shortcut: 0">
-          <span class="btn-label">Japanese</span><span class="kbd">0</span>
-        </button>
-        <button id="kor-link" type="button" class="region-btn" title="Shortcut: O">
-          <span class="btn-label">Korean</span><span class="kbd">O</span>
-        </button>
-        <button id="lat-link" type="button" class="region-btn" title="Shortcut: P">
-          <span class="btn-label">Latin</span><span class="kbd">P</span>
-        </button>
       </div>
 
       <!-- Compact Menu Trigger & 3D Globe Toggle -->
