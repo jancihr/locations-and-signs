@@ -43,8 +43,8 @@
 
   const state = {
     lang: detectInitialLang(),
-    theme: "dark",
-    colorMode: "predefined", // "predefined" | "random" | "blue"
+    theme: "cream",
+    colorMode: "blue", // "predefined" | "random" | "blue"
     originMode: "predefined", // "center" | "predefined" | "random"
     textMode: "random", // "random" | "title" | "peace" | "custom"
     customText: "",
@@ -471,7 +471,7 @@
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
       const map = { light: "#ffffff", cream: "#f5efe3", dark: "#0c1018" };
-      metaTheme.setAttribute("content", map[state.theme] || "#0c1018");
+      metaTheme.setAttribute("content", map[state.theme] || "#f5efe3");
     }
   }
 

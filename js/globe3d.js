@@ -91,7 +91,7 @@
 
   // External callbacks provided by app.js
   let callbacks = {
-    getTheme: () => "dark",
+    getTheme: () => "cream",
     getRegionStates: () => [],
     isAutoPlaying: () => false,
     onRegionClick: () => {},
