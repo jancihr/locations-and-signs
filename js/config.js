@@ -918,7 +918,7 @@
         sk: "Slnečný pulz",
         de: "Sonnenpuls",
       },
-      theme: "cream",
+      theme: "dark",
       colorMode: "fire",
       textMode: "custom",
       customText: "SVETLO ",
