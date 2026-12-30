@@ -41,28 +41,44 @@
     return "en";
   }
 
+  const defaultPresetKey =
+    SAL.PRESETS && SAL.PRESETS.ink_scroll ? "ink_scroll" : null;
+  const defaultPreset = defaultPresetKey ? SAL.PRESETS[defaultPresetKey] : null;
+
   const state = {
     lang: detectInitialLang(),
-    theme: "cream",
-    colorMode: "blue", // "predefined" | "random" | "blue"
-    originMode: "predefined", // "center" | "predefined" | "random"
-    textMode: "random", // "random" | "title" | "peace" | "custom"
-    customText: "",
-    fontFamily: "sans-serif",
-    fontSize: 32,
-    speedSlider: 22, // 0..100 (22 = 0.25x meditative start, 50 = 1.0x, 100 = 12x fast)
+    theme: (defaultPreset && defaultPreset.theme) || "cream",
+    colorMode: (defaultPreset && defaultPreset.colorMode) || "blue", // "predefined" | "random" | "blue" | "matrix" | "christmas" | "fire" | "white"
+    originMode: (defaultPreset && defaultPreset.originMode) || "random", // "center" | "predefined" | "random"
+    textMode: (defaultPreset && defaultPreset.textMode) || "random", // "random" | "title" | "peace" | "custom"
+    customText: (defaultPreset && defaultPreset.customText) || "",
+    fontFamily: (defaultPreset && defaultPreset.fontFamily) || "serif",
+    fontSize: (defaultPreset && defaultPreset.fontSize) || 30,
+    speedSlider:
+      defaultPreset && typeof defaultPreset.speedSlider === "number"
+        ? defaultPreset.speedSlider
+        : 28,
     volume: 80, // 0..100
-    instrument: "ethereal",
-    scale: "major",
-    fadeSeconds: 15, // 1..20 seconds, 21 = off (value past 20)
-    lastFadeSeconds: 15,
+    instrument: (defaultPreset && defaultPreset.instrument) || "ethereal",
+    scale: (defaultPreset && defaultPreset.scale) || "major",
+    fadeSeconds:
+      defaultPreset && typeof defaultPreset.fadeSeconds === "number"
+        ? defaultPreset.fadeSeconds
+        : 15, // 1..20 seconds, 21 = off (value past 20)
+    lastFadeSeconds:
+      defaultPreset &&
+      typeof defaultPreset.fadeSeconds === "number" &&
+      defaultPreset.fadeSeconds <= 20
+        ? defaultPreset.fadeSeconds
+        : 15,
     galleryMode: false,
     is3DMode: false,
     isMenuVisible: false,
     activeMenuTab: "sliders", // "sliders" | "audio" | "visuals" | "scripts" (mobile tabbed drawer)
     isAutoPlaying: false,
     isMelodyPlaying: false,
-    openDropdown: null, // "melody" | "instrument" | "scale" | "text" | "font" | "color" | "theme" | "origin" | "record" | null
+    openDropdown: null, // "preset" | "melody" | "instrument" | "scale" | "text" | "font" | "color" | "theme" | "origin" | "record" | null
+    activePresetKey: defaultPresetKey,
     activeMelodyKey: "joy",
     recordDurationSec: 5,
     recordSecondsLeft: 0,
@@ -107,6 +123,7 @@
   let pendingIdleMenuCollapse = false;
   let customTextTimer = null;
   let isRegenerating = false;
+  let pendingRegenerateArgs = null;
   let lastGeneratedIs3D = false;
   let isSwitching3D = false;
 
@@ -273,6 +290,68 @@
           const l = 0.28 + ((i % 4) * 0.05);
           state.activeColors[i] = hslToHex(h, s, l);
         }
+      }
+    } else if (state.colorMode === "matrix") {
+      for (let i = 0; i < 12; i++) {
+        if (state.theme === "dark") {
+          const h = 128 + ((i * 5) % 18);
+          const s = 0.86 + ((i % 3) * 0.05);
+          const l = 0.42 + ((i % 5) * 0.065);
+          state.activeColors[i] = hslToHex(h, s, l);
+        } else {
+          const h = 132 + ((i * 5) % 16);
+          const s = 0.72 + ((i % 3) * 0.06);
+          const l = 0.22 + ((i % 4) * 0.05);
+          state.activeColors[i] = hslToHex(h, s, l);
+        }
+      }
+    } else if (state.colorMode === "christmas") {
+      for (let i = 0; i < 12; i++) {
+        const isRed = i % 2 === 0;
+        const k = Math.floor(i / 2);
+        if (state.theme === "dark") {
+          if (isRed) {
+            const h = (352 + k * 3) % 360;
+            const s = 0.82 + ((k % 3) * 0.05);
+            const l = 0.5 + ((k % 3) * 0.06);
+            state.activeColors[i] = hslToHex(h, s, l);
+          } else {
+            const h = 132 + k * 4;
+            const s = 0.68 + ((k % 3) * 0.06);
+            const l = 0.42 + ((k % 3) * 0.06);
+            state.activeColors[i] = hslToHex(h, s, l);
+          }
+        } else {
+          if (isRed) {
+            const h = (350 + k * 3) % 360;
+            const s = 0.76 + ((k % 3) * 0.05);
+            const l = 0.36 + ((k % 3) * 0.05);
+            state.activeColors[i] = hslToHex(h, s, l);
+          } else {
+            const h = 134 + k * 4;
+            const s = 0.66 + ((k % 3) * 0.06);
+            const l = 0.24 + ((k % 3) * 0.05);
+            state.activeColors[i] = hslToHex(h, s, l);
+          }
+        }
+      }
+    } else if (state.colorMode === "fire") {
+      const fireHues = [2, 16, 30, 44, 6, 20, 34, 48, 10, 24, 38, 50];
+      for (let i = 0; i < 12; i++) {
+        const h = fireHues[i % fireHues.length];
+        if (state.theme === "dark") {
+          const s = 0.9 + ((i % 3) * 0.04);
+          const l = 0.54 + ((i % 4) * 0.032);
+          state.activeColors[i] = hslToHex(h, s, l);
+        } else {
+          const s = 0.86 + ((i % 3) * 0.04);
+          const l = h >= 40 ? 0.44 : 0.43 + ((i % 3) * 0.025);
+          state.activeColors[i] = hslToHex(h, s, l);
+        }
+      }
+    } else if (state.colorMode === "white") {
+      for (let i = 0; i < 12; i++) {
+        state.activeColors[i] = state.theme === "dark" ? "#ffffff" : "#18181b";
       }
     }
 
@@ -548,6 +627,7 @@
       if (dom.mode3dBtn) dom.mode3dBtn.title = tips.mode3d;
       dom.infoBtn.title = tips.info;
       dom.autoplayBtn.title = tips.autorun;
+      if (dom.presetBtn) dom.presetBtn.title = tips.presetSelect;
       if (dom.melodyBtn) dom.melodyBtn.title = tips.melodySelect;
       dom.soundBtn.title = tips.sound;
       dom.pauseBtn.title = tips.pause;
@@ -594,9 +674,27 @@
     syncToolbarStates();
   }
 
-  // --- Unified Custom Upward Dropdowns (8 controls) ---
+  // --- Unified Custom Upward Dropdowns (10 controls) ---
   function getDropdownSpecs() {
     return [
+      {
+        id: "preset",
+        wrap: dom.presetDropdown,
+        btn: dom.presetBtn,
+        menu: dom.presetMenu,
+        value: state.activePresetKey || "",
+        isActive: Boolean(state.activePresetKey && state.isAutoPlaying),
+        buttonLabel:
+          state.activePresetKey && SAL.PRESETS && SAL.PRESETS[state.activePresetKey]
+            ? `✦ ${SAL.PRESETS[state.activePresetKey].name[state.lang]}`
+            : t("presetPrefix"),
+        items: (SAL.PRESET_KEYS || []).map((key) => ({
+          value: key,
+          label: SAL.PRESETS[key].name[state.lang],
+          badge: "✦",
+        })),
+        onSelect: (val) => applyPreset(val),
+      },
       {
         id: "melody",
         wrap: dom.melodyDropdown,
@@ -751,6 +849,10 @@
               predefined: "colorPredefined",
               random: "colorRandom",
               blue: "colorBlue",
+              matrix: "colorMatrix",
+              christmas: "colorChristmas",
+              fire: "colorFire",
+              white: "colorWhite",
             }[state.colorMode] || "colorPredefined",
           ),
         ),
@@ -758,6 +860,10 @@
           { value: "predefined", label: shortOptionLabel(t("colorPredefined")) },
           { value: "random", label: shortOptionLabel(t("colorRandom")) },
           { value: "blue", label: shortOptionLabel(t("colorBlue")) },
+          { value: "matrix", label: shortOptionLabel(t("colorMatrix")) },
+          { value: "christmas", label: shortOptionLabel(t("colorChristmas")) },
+          { value: "fire", label: shortOptionLabel(t("colorFire")) },
+          { value: "white", label: shortOptionLabel(t("colorWhite")) },
         ],
         onSelect: (val) => setColorMode(val),
       },
@@ -984,6 +1090,18 @@
     if (state.colorMode === "blue") {
       dom.cardColorName.textContent = `${t("blueInkName")} (${color.toUpperCase()}) — `;
       dom.cardStory.textContent = t("blueInkStory");
+    } else if (state.colorMode === "matrix") {
+      dom.cardColorName.textContent = `${t("matrixName")} (${color.toUpperCase()}) — `;
+      dom.cardStory.textContent = t("matrixStory");
+    } else if (state.colorMode === "christmas") {
+      dom.cardColorName.textContent = `${t("christmasName")} (${color.toUpperCase()}) — `;
+      dom.cardStory.textContent = t("christmasStory");
+    } else if (state.colorMode === "fire") {
+      dom.cardColorName.textContent = `${t("fireName")} (${color.toUpperCase()}) — `;
+      dom.cardStory.textContent = t("fireStory");
+    } else if (state.colorMode === "white") {
+      dom.cardColorName.textContent = `${t("whitePaletteName")} (${color.toUpperCase()}) — `;
+      dom.cardStory.textContent = t("whitePaletteStory");
     } else if (state.colorMode === "random") {
       dom.cardColorName.textContent = `${describeHueName(color)} (${color.toUpperCase()}) — `;
       dom.cardStory.textContent = t("randomColorStory");
@@ -1012,7 +1130,14 @@
     silent = false,
     yieldBetweenRegions = false,
   ) {
-    if (isRegenerating) return;
+    if (isRegenerating) {
+      pendingRegenerateArgs = [
+        forceRandomizeColors,
+        silent,
+        yieldBetweenRegions,
+      ];
+      return;
+    }
     isRegenerating = true;
 
     if (!silent) showToast(t("planting"), 15000);
@@ -1049,7 +1174,11 @@
       if (!silent) showToast(t("ready"), 1300);
     } finally {
       isRegenerating = false;
-      if (lastGeneratedIs3D !== state.is3DMode) {
+      if (pendingRegenerateArgs) {
+        const nextArgs = pendingRegenerateArgs;
+        pendingRegenerateArgs = null;
+        regenerateTexturesAndRepaint(...nextArgs);
+      } else if (lastGeneratedIs3D !== state.is3DMode) {
         regenerateTexturesAndRepaint(false, true);
       }
     }
@@ -1612,7 +1741,7 @@
             }
           }, 660);
         }
-      }, 5000);
+      }, 15000);
     }
   }
 
@@ -1773,6 +1902,121 @@
       scheduleAutoPlayStep();
     }
     syncToolbarStates();
+  }
+
+  async function applyPreset(presetKey) {
+    const preset = SAL.PRESETS && SAL.PRESETS[presetKey];
+    if (!preset) return;
+
+    if (state.isMelodyPlaying) stopMelody();
+    if (initialAutoPlayTimer) {
+      clearTimeout(initialAutoPlayTimer);
+      initialAutoPlayTimer = null;
+    }
+    if (autoPlayTimer) {
+      clearTimeout(autoPlayTimer);
+      autoPlayTimer = null;
+    }
+
+    state.activePresetKey = presetKey;
+    state.theme = preset.theme;
+    state.colorMode = preset.colorMode;
+    state.textMode = preset.textMode;
+    if (preset.textMode === "custom") {
+      state.customText = preset.customText || "";
+      if (dom.customTextInput) dom.customTextInput.value = state.customText;
+    }
+    state.fontFamily = preset.fontFamily;
+    state.fontSize = preset.fontSize;
+    state.speedSlider = preset.speedSlider;
+    state.fadeSeconds = preset.fadeSeconds;
+    if (preset.fadeSeconds <= 20) {
+      state.lastFadeSeconds = preset.fadeSeconds;
+    }
+    state.originMode = preset.originMode;
+    if (state.originMode === "random" && dom.scriptCard) {
+      if (hoverHideTimer) {
+        clearTimeout(hoverHideTimer);
+        hoverHideTimer = null;
+      }
+      dom.scriptCard.classList.remove("visible");
+    }
+
+    if (preset.instrument) {
+      state.instrument = preset.instrument;
+      SAL.Audio.setInstrument(state.instrument);
+    }
+    if (preset.scale) {
+      state.scale = preset.scale;
+      SAL.Audio.setScale(state.scale);
+    }
+
+    applyTheme();
+    updateRegionColorsPalette(preset.colorMode === "random");
+
+    // Reset script layers so the new scene unfolds cleanly
+    for (let i = 0; i < 12; i++) {
+      const r = state.regions[i];
+      r.phase = "hidden";
+      r.frozen = false;
+      r.radius = 0;
+      r.waves = [];
+      r.opacity = 1;
+      r.customDurationSec = null;
+      r.overrideFreq = null;
+      SAL.Audio.stopTone(i);
+    }
+
+    // Apply preset borders state
+    const borders = state.regions[12];
+    const bOrigin = calculateDefaultOrigin(12);
+    borders.clickX = bOrigin.x;
+    borders.clickY = bOrigin.y;
+    borders.maxRadius = computeMaxRadius(bOrigin.x, bOrigin.y);
+    borders.waves = [];
+    borders.frozen = false;
+    if (preset.borders) {
+      borders.radius = borders.maxRadius;
+      borders.phase = "shown";
+    } else {
+      borders.radius = 0;
+      borders.phase = "hidden";
+    }
+
+    // Clear full-regions overview overlay
+    state.regions[13].phase = "hidden";
+    state.regions[13].radius = 0;
+    state.regions[13].waves = [];
+
+    if (state.originMode === "predefined") {
+      originAlphas.fill(1);
+    } else {
+      originAlphas.fill(0);
+    }
+    SAL.Renderer.setOriginsOpacities(originAlphas, state.activeColors);
+
+    state.isAutoPlaying = true;
+    syncToolbarStates();
+    showToast(`${t("presetToastPrefix")}${preset.name[state.lang]}`, 2400);
+
+    await regenerateTexturesAndRepaint(false, true);
+
+    if (state.is3DMode && SAL.Globe3D && SAL.Globe3D.isActive()) {
+      SAL.Globe3D.renderFrame();
+    }
+
+    if (state.isAutoPlaying && state.activePresetKey === presetKey) {
+      scheduleAutoPlayStep();
+    }
+  }
+
+  function cyclePreset() {
+    if (!SAL.PRESET_KEYS || !SAL.PRESET_KEYS.length) return;
+    const idx = state.activePresetKey
+      ? SAL.PRESET_KEYS.indexOf(state.activePresetKey)
+      : -1;
+    const nextKey = SAL.PRESET_KEYS[(idx + 1) % SAL.PRESET_KEYS.length];
+    applyPreset(nextKey);
   }
 
   function scheduleAutoPlayStep() {
@@ -1981,7 +2225,15 @@
   }
 
   function cycleColorMode() {
-    const modes = ["predefined", "random", "blue"];
+    const modes = [
+      "predefined",
+      "random",
+      "blue",
+      "matrix",
+      "christmas",
+      "fire",
+      "white",
+    ];
     const next = modes[(modes.indexOf(state.colorMode) + 1) % modes.length];
     setColorMode(next);
   }
@@ -2302,6 +2554,7 @@
 
     // Unified upward custom dropdown triggers
     const dropdownTriggerMap = [
+      ["preset", dom.presetBtn],
       ["melody", dom.melodyBtn],
       ["instrument", dom.instrumentBtn],
       ["scale", dom.scaleBtn],
@@ -2347,7 +2600,7 @@
     dom.fullscreenBtn.addEventListener("click", () => toggleFullscreen());
     dom.langBtn.addEventListener("click", () => toggleLang());
 
-    // Auto-hide menu & script info after 5 seconds of mouse/pointer inactivity
+    // Auto-hide menu & script info after 15 seconds of mouse/pointer inactivity
     window.addEventListener("pointermove", resetIdleTimer, { passive: true });
     window.addEventListener("pointerdown", resetIdleTimer, { passive: true });
     window.addEventListener("keydown", resetIdleTimer, { passive: true });
@@ -2502,6 +2755,10 @@
         case "a":
           toggleAutoplay(false);
           showToast(state.isAutoPlaying ? t("toastAutoOn") : t("toastAutoOff"));
+          e.preventDefault();
+          break;
+        case "q":
+          cyclePreset();
           e.preventDefault();
           break;
         case " ":
@@ -2708,6 +2965,9 @@
 
     dom.infoBtn = document.getElementById("help-btn");
     dom.autoplayBtn = document.getElementById("autoplay-btn");
+    dom.presetDropdown = document.getElementById("preset-dropdown");
+    dom.presetBtn = document.getElementById("preset-btn");
+    dom.presetMenu = document.getElementById("preset-menu");
     dom.melodyDropdown = document.getElementById("melody-dropdown");
     dom.melodyBtn = document.getElementById("melody-btn");
     dom.melodyMenu = document.getElementById("melody-menu");
@@ -2841,7 +3101,7 @@
       }
     }
 
-    // Show region borders immediately on startup
+    // Show region borders immediately on startup if enabled by default scene
     const bordersOrigin = calculateDefaultOrigin(12);
     state.regions[12].clickX = bordersOrigin.x;
     state.regions[12].clickY = bordersOrigin.y;
@@ -2849,8 +3109,10 @@
       bordersOrigin.x,
       bordersOrigin.y,
     );
-    state.regions[12].radius = state.regions[12].maxRadius;
-    state.regions[12].phase = "shown";
+    if (!defaultPreset || defaultPreset.borders !== false) {
+      state.regions[12].radius = state.regions[12].maxRadius;
+      state.regions[12].phase = "shown";
+    }
 
     if (state.originMode === "predefined") {
       originAlphas.fill(1);
@@ -2876,13 +3138,10 @@
     syncToolbarStates();
     resetIdleTimer();
 
-    // Launch autorun gently 2 seconds after load (unless user already interacted with autoplay/melody)
-    initialAutoPlayTimer = setTimeout(() => {
-      initialAutoPlayTimer = null;
-      if (!state.isAutoPlaying && !state.isMelodyPlaying) {
-        toggleAutoplay(false);
-      }
-    }, 2000);
+    // Start the default "Atramentový zvitok" scene immediately on load
+    if (!state.isAutoPlaying && !state.isMelodyPlaying) {
+      toggleAutoplay(false);
+    }
 
     // Register PWA Service Worker only on production HTTPS (never on localhost / 127.0.0.1)
     if ("serviceWorker" in navigator) {

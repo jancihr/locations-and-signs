@@ -101,7 +101,113 @@
     onUserActivity: () => {},
   };
 
-  // --- Shaders ---
+  // --- Shaders (WebGL 2 GLSL 300 es with wrap-free textureGrad + WebGL 1 fallback) ---
+  const VERT_SRC_GL2 = `#version 300 es
+    in vec3 aPos;
+    in vec2 aUv;
+
+    uniform mat4 uProj;
+    uniform mat4 uModelView;
+    uniform mat3 uNormalMat;
+
+    out vec2 vUv;
+    out vec3 vNormal;
+    out vec3 vViewPos;
+    out vec3 vLocalPos;
+
+    void main() {
+      vec4 mvPos = uModelView * vec4(aPos, 1.0);
+      vViewPos = mvPos.xyz;
+      vNormal = normalize(uNormalMat * aPos);
+      vLocalPos = aPos;
+      vUv = aUv;
+      gl_Position = uProj * mvPos;
+    }
+  `;
+
+  const FRAG_SRC_GL2 = `#version 300 es
+    #ifdef GL_FRAGMENT_PRECISION_HIGH
+    precision highp float;
+    #else
+    precision mediump float;
+    #endif
+
+    in vec2 vUv;
+    in vec3 vNormal;
+    in vec3 vViewPos;
+    in vec3 vLocalPos;
+
+    uniform sampler2D uMapTex;
+    uniform sampler2D uLandTex;
+    uniform float uHasLand;
+    uniform vec3 uOceanInner;
+    uniform vec3 uOceanOuter;
+    uniform vec3 uLandTint;
+    uniform vec3 uRimColor;
+    uniform float uRimStrength;
+    uniform float uLatMax;
+    uniform float uLatMin;
+    uniform float uIsDark;
+
+    out vec4 fragColor;
+
+    void main() {
+      vec3 N = normalize(vNormal);
+      vec3 V = normalize(-vViewPos);
+      vec3 L = normalize(vec3(-0.45, 0.55, 0.85));
+
+      float ndl = max(dot(N, L), 0.0);
+      float ndv = max(dot(N, V), 0.0);
+      float fresnel = pow(1.0 - ndv, 2.8);
+
+      // Compute exact spherical coordinates from local unit sphere position
+      vec3 lp = normalize(vLocalPos);
+      float lat = asin(clamp(lp.y, -1.0, 1.0));
+      float lon = atan(lp.x, lp.z);
+
+      // Continuous wrap-free derivatives eliminate the mipmap/anisotropic seam at the 180° meridian
+      float u = fract(lon / 6.28318530718 + 0.5);
+      float uShift = fract(lon / 6.28318530718);
+      float v = (uLatMax - lat) / (uLatMax - uLatMin);
+      float inMap = step(0.0, v) * step(v, 1.0);
+
+      float dux1 = dFdx(u);
+      float dux2 = dFdx(uShift);
+      float duy1 = dFdy(u);
+      float duy2 = dFdy(uShift);
+      vec2 dUvDx = vec2(abs(dux1) < abs(dux2) ? dux1 : dux2, dFdx(v));
+      vec2 dUvDy = vec2(abs(duy1) < abs(duy2) ? duy1 : duy2, dFdy(v));
+
+      // Base globe shading (gentle cartographic sphere with limb depth)
+      float shade = 0.58 + 0.42 * ndl;
+      vec3 baseColor = mix(uOceanOuter, uOceanInner, pow(ndv, 0.55)) * shade;
+
+      // Whisper-faint landmass silhouette so continents remain orientable even when empty
+      if (uHasLand > 0.5 && inMap > 0.5) {
+        float landAlpha = textureGrad(uLandTex, vec2(u, v), dUvDx, dUvDy).a;
+        float silMix = landAlpha * (uIsDark > 0.5 ? 0.16 : 0.11);
+        baseColor = mix(baseColor, uLandTint, silMix);
+      }
+
+      // Live animated typography, borders, origins & ripples from 2D map canvases
+      vec4 mapSample = vec4(0.0);
+      if (inMap > 0.5) {
+        mapSample = textureGrad(uMapTex, vec2(u, v), dUvDx, dUvDy);
+      }
+
+      // Keep typography ink vivid & crisp with subtle 3D limb curvature (premultiplied alpha)
+      float inkShade = 0.84 + 0.18 * ndl;
+      vec3 color = baseColor * (1.0 - mapSample.a) + mapSample.rgb * inkShade;
+
+      // Soft atmospheric rim glow around sphere horizon
+      color += uRimColor * fresnel * uRimStrength;
+
+      // Crisp antialiasing at outer silhouette edge
+      float edgeAlpha = smoothstep(0.0, 0.045, ndv);
+      fragColor = vec4(color, edgeAlpha);
+    }
+  `;
+
   const VERT_SRC = `
     attribute vec3 aPos;
     attribute vec2 aUv;
@@ -251,10 +357,11 @@
 
       for (let j = 0; j <= lonBands; j++) {
         const uFrac = j / lonBands; // 0..1 -> -pi..+pi
+        const isSeam = j === 0 || j === lonBands;
         const lon = (uFrac - 0.5) * Math.PI * 2;
-        const x = cosLat * Math.sin(lon);
+        const x = isSeam ? 0 : cosLat * Math.sin(lon);
         const y = sinLat;
-        const z = cosLat * Math.cos(lon);
+        const z = isSeam ? -cosLat : cosLat * Math.cos(lon);
 
         positions.push(x, y, z);
         uvs.push(uFrac, vFrac);
@@ -485,10 +592,10 @@
 
     function drawCroppedLayer(srcCanvas, filterCss) {
       if (!srcCanvas || !srcCanvas.width || !srcCanvas.height) return;
-      const sx = Math.max(0, Math.min(srcCanvas.width - 1, Math.floor(zoomedDims.x * dpr)));
-      const sy = Math.max(0, Math.min(srcCanvas.height - 1, Math.floor(zoomedDims.y * dpr)));
-      const sw = Math.max(1, Math.min(srcCanvas.width - sx, Math.ceil(zoomedDims.w * dpr)));
-      const sh = Math.max(1, Math.min(srcCanvas.height - sy, Math.ceil(zoomedDims.h * dpr)));
+      const sx = Math.max(0, Math.min(srcCanvas.width - 1, zoomedDims.x * dpr));
+      const sy = Math.max(0, Math.min(srcCanvas.height - 1, zoomedDims.y * dpr));
+      const sw = Math.max(1, Math.min(srcCanvas.width - sx, zoomedDims.w * dpr));
+      const sh = Math.max(1, Math.min(srcCanvas.height - sy, zoomedDims.h * dpr));
       texCtx.save();
       if (filterCss) texCtx.filter = filterCss;
       texCtx.drawImage(srcCanvas, sx, sy, sw, sh, 0, 0, texW, texH);
@@ -917,8 +1024,19 @@
       texH = desiredH;
     }
 
-    const vShader = compileShader(gl.VERTEX_SHADER, VERT_SRC);
-    const fShader = compileShader(gl.FRAGMENT_SHADER, FRAG_SRC);
+    let vShader = isWebGL2
+      ? compileShader(gl.VERTEX_SHADER, VERT_SRC_GL2)
+      : null;
+    let fShader = isWebGL2
+      ? compileShader(gl.FRAGMENT_SHADER, FRAG_SRC_GL2)
+      : null;
+    if (!vShader || !fShader) {
+      // Fallback to GLSL ES 1.00 if WebGL 2 shader compilation fails
+      if (vShader) gl.deleteShader(vShader);
+      if (fShader) gl.deleteShader(fShader);
+      vShader = compileShader(gl.VERTEX_SHADER, VERT_SRC);
+      fShader = compileShader(gl.FRAGMENT_SHADER, FRAG_SRC);
+    }
     if (!vShader || !fShader) {
       webglSupported = false;
       return false;
@@ -978,10 +1096,11 @@
       ? Math.min(8, gl.getParameter(anisoExt.MAX_TEXTURE_MAX_ANISOTROPY_EXT) || 4)
       : 0;
     const minFilter = isWebGL2 ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR;
+    const wrapS = isWebGL2 ? gl.REPEAT : gl.CLAMP_TO_EDGE;
 
     mapTexture = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, mapTexture);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrapS);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, minFilter);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
@@ -991,7 +1110,7 @@
 
     landTexture = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, landTexture);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrapS);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, minFilter);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);

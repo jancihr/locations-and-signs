@@ -47,8 +47,16 @@
         <!-- Row 1: Playback Controls & All 4 Sliders -->
         <div id="sliders-container" class="dock-row dock-controls-sliders is-tab-active" data-tab="sliders">
           <div class="dock-cluster dock-playback">
+            <div id="preset-dropdown" class="ui-dropdown">
+              <button id="preset-btn" type="button" class="ui-btn" aria-haspopup="listbox" aria-expanded="false">
+                <span class="btn-label">Scenes</span>
+                <span class="dropdown-caret" aria-hidden="true">▾</span>
+                <span class="kbd">Q</span>
+              </button>
+              <div id="preset-menu" class="ui-dropdown-menu hidden" role="listbox" aria-label="Autorun Scenes"></div>
+            </div>
             <button id="autoplay-btn" type="button" class="ui-btn">
-              <span class="btn-label">Autorun</span><span class="kbd">A</span>
+              <span class="btn-label">Play</span><span class="kbd">A</span>
             </button>
             <button id="pause-btn" type="button" class="ui-btn">
               <span class="btn-label">Pause</span><span class="kbd">␣</span>

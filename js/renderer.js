@@ -285,20 +285,35 @@
 
   function resolvePhraseForRegion(region, textMode, customText, lang) {
     if (textMode === "custom") {
-      const trimmed = (customText || "").trim();
-      if (trimmed) return trimmed;
+      const raw = customText || "";
+      if (raw.trim()) return raw;
     }
     if (textMode === "title") {
-      return typeof region.sample === "string"
-        ? region.sample
-        : region.sample[lang] || region.sample.en;
+      const val =
+        typeof region.sample === "string"
+          ? region.sample
+          : region.sample[lang] || region.sample.en;
+      return val ? val.toLocaleUpperCase() : null;
     }
     if (textMode === "peace") {
-      return typeof region.poeticWords === "string"
-        ? region.poeticWords
-        : region.poeticWords[lang] || region.poeticWords.en;
+      const val =
+        typeof region.poeticWords === "string"
+          ? region.poeticWords
+          : region.poeticWords[lang] || region.poeticWords.en;
+      return val ? val.toLocaleUpperCase() : null;
     }
     return null;
+  }
+
+  function formatPhraseForTiling(rawPhrase) {
+    if (!rawPhrase) return "";
+    let formatted = rawPhrase
+      .replace(/\s*·\s*/g, " ")
+      .replace(/[_\-\u2013\u2014\u2212]+/g, " ");
+    if (!formatted.trim()) return "";
+    // Preserve spaces in the text and always append a trailing space between repeats
+    formatted = formatted.replace(/^\s+/, "").replace(/\s+$/, "") + " ";
+    return formatted;
   }
 
   // Spherical latitude bounds matching js/globe3d.js (85°N to 58°S)
@@ -364,15 +379,15 @@
 
     const stepY = actualFontSize * 1.04;
     const rawPhrase = resolvePhraseForRegion(region, textMode, customText, lang);
-    const compactUnit = rawPhrase ? rawPhrase.replace(/[\s·]+/g, "") : "";
+    const tileUnit = formatPhraseForTiling(rawPhrase);
 
-    if (compactUnit) {
-      // Tile poetic phrase or custom text continuously without spaces
-      const unitWidth = Math.max(actualFontSize, tCtx.measureText(compactUnit).width);
+    if (tileUnit) {
+      // Tile predefined or custom text preserving spaces with a trailing space separator
+      const unitWidth = Math.max(actualFontSize, tCtx.measureText(tileUnit).width);
       // Pre-build a string long enough for the narrowest equatorial scaleX (~0.625 -> 1.6x width)
       const maxNeededW = is3DMode ? viewW * 1.75 : viewW;
       const repeats = Math.ceil((maxNeededW + unitWidth * 2) / unitWidth) + 2;
-      const fullLine = compactUnit.repeat(repeats);
+      const fullLine = tileUnit.repeat(repeats);
 
       let rowIdx = 0;
       for (let y = 0; y < viewH; y += stepY) {
@@ -511,25 +526,31 @@
 
       sCtx.clearRect(0, 0, viewW, viewH);
       sCtx.globalCompositeOperation = "source-over";
-      for (let k = 0; k < offsets.length; k++) {
+      const wrapShifts = [0, -zoomedDims.w, zoomedDims.w];
+      for (let wIdx = 0; wIdx < wrapShifts.length; wIdx++) {
+        const wx = zoomedDims.x + wrapShifts[wIdx];
+        for (let k = 0; k < offsets.length; k++) {
+          sCtx.drawImage(
+            mask,
+            wx + offsets[k][0],
+            zoomedDims.y + offsets[k][1],
+            zoomedDims.w,
+            zoomedDims.h,
+          );
+        }
+      }
+
+      // Subtract interior (including horizontally wrapped copies so no vertical seam forms at 180°)
+      sCtx.globalCompositeOperation = "destination-out";
+      for (let wIdx = 0; wIdx < wrapShifts.length; wIdx++) {
         sCtx.drawImage(
           mask,
-          zoomedDims.x + offsets[k][0],
-          zoomedDims.y + offsets[k][1],
+          zoomedDims.x + wrapShifts[wIdx],
+          zoomedDims.y,
           zoomedDims.w,
           zoomedDims.h,
         );
       }
-
-      // Subtract interior -> exact 1px border outline for this region
-      sCtx.globalCompositeOperation = "destination-out";
-      sCtx.drawImage(
-        mask,
-        zoomedDims.x,
-        zoomedDims.y,
-        zoomedDims.w,
-        zoomedDims.h,
-      );
 
       // Tint with the region's current active color
       sCtx.globalCompositeOperation = "source-in";
